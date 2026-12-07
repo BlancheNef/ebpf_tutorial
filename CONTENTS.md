@@ -1,7 +1,7 @@
 # Table of Contents · Crafting eBPF
 
-> 全书共分三大部分、30 章与 2 篇附录，致敬《Crafting Interpreters》的三幕式递进结构。  
-> 每一章均包含：**逐行可运行 C 代码**、**Linux 6.x 内核源码镜像对照（Kernel Mirror）**、**课后挑战（Challenges）** 与 **设计与前沿研究笔记（Design & Research Note）**。
+> 　　全书共分三大部分、30 章与 2 篇附录，致敬《Crafting Interpreters》的三幕式递进结构。  
+> 　　每一章均包含：**逐行可运行 C 代码**、**Linux 6.x 内核源码镜像对照（Kernel Mirror）**、**课后挑战（Challenges）** 与 **设计与前沿研究笔记（Design & Research Note）**。
 
 ---
 
@@ -31,7 +31,7 @@
 
 ## II. Speaking Raw eBPF（裸说 eBPF：从手搓字节码到现代加载全链路）
 
-> 在这一部分，我们故意**不使用** `libbpf`、`bcc` 或 `bpftrace`。我们用最朴素的 C 语言手工构造指令字节、直接发起 `bpf()` 系统调用、亲手编写迷你重定位加载器——直到“现代 eBPF 工具链”在你眼中不再有任何魔法。
+> 　　在这一部分，我们故意**不使用** `libbpf`、`bcc` 或 `bpftrace`。我们用最朴素的 C 语言手工构造指令字节、直接发起 `bpf()` 系统调用、亲手编写迷你重定位加载器——直到“现代 eBPF 工具链”在你眼中不再有任何魔法。
 
 4. **Hand-Crafting Bytecode（手搓第一段字节码）**
    - 编写 C 指令构造宏（`BPF_MOV64_IMM`、`BPF_ALU64_REG`、`BPF_JMP_IMM`、`BPF_EXIT_INSN`），并手写一个 150 行的 eBPF 反汇编器来检验自己的字节码。
@@ -87,7 +87,7 @@
 
 ## III. Crafting `minibpf` & Dissecting `kernel/bpf/`（手搓 eBPF 引擎并解剖 Linux 内核源码）
 
-> 现在我们跨过系统调用边界，进入内核的腹地。效仿《Crafting Interpreters》用 C 从零编写 `clox`，我们在用户态用干净、可单步调试的标准 C 从零实现一个完整的迷你 eBPF 子系统 **`minibpf`**，并在每一章将我们亲手写的几百行核心代码与真实 Linux 6.x 内核中上万行的工业级实现逐函数对照。
+> 　　现在我们跨过系统调用边界，进入内核的腹地。效仿《Crafting Interpreters》用 C 从零编写 `clox`，我们在用户态用干净、可单步调试的标准 C 从零实现一个完整的迷你 eBPF 子系统 **`minibpf`**，并在每一章将我们亲手写的几百行核心代码与真实 Linux 6.x 内核中上万行的工业级实现逐函数对照。
 
 14. **Anatomy of `bpf_prog`（程序对象与指令块表示）**
     - 搭建 `minibpf` 工程骨架：定义 `mbpf_insn`、`mbpf_prog`、`mbpf_aux`，对照解剖 Linux 内核中 `struct bpf_prog` 的内存布局与生命周期管理。

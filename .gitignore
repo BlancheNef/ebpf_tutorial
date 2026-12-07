@@ -1,0 +1,3 @@
+code/ch01/knock_bpf
+code/ch02/peek_vmlinux_btf
+*.o

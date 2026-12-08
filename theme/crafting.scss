@@ -73,8 +73,8 @@ body {
 }
 
 #quarto-sidebar .sidebar-item-text {
-  font-size: 0.94rem;
-  line-height: 1.4;
+  font-size: 1rem;
+  line-height: 1.44;
 }
 
 #quarto-sidebar .sidebar-item-text.active {
@@ -83,7 +83,7 @@ body {
 }
 
 #TOC {
-  font-size: 0.88rem;
+  font-size: 0.94rem;
 }
 
 #TOC h2#toc-title {
@@ -100,7 +100,7 @@ body {
 
 main.content {
   font-family: $font-family-serif;
-  font-size: 1.155rem; // 18.5px: ideal optical size for Linux Libertine O
+  font-size: 1.3rem; // ~20.8px: comfortable optical size for Linux Libertine O's compact x-height
   line-height: 1.68;
   color: $body-color;
 }
@@ -142,7 +142,7 @@ main.content td code,
 #title-block-header .title {
   font-family: $font-family-sans-serif;
   font-weight: 700;
-  font-size: 2.25rem;
+  font-size: 2.45rem;
   line-height: 1.18;
   letter-spacing: -0.015em;
   color: #0f172a;
@@ -150,7 +150,7 @@ main.content td code,
 
 #title-block-header .subtitle {
   font-family: $font-family-sans-serif;
-  font-size: 0.92rem;
+  font-size: 0.98rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.1em;
@@ -161,7 +161,7 @@ main.content td code,
 main.content h2 {
   font-family: $font-family-sans-serif;
   font-weight: 700;
-  font-size: 1.5rem;
+  font-size: 1.65rem;
   line-height: 1.28;
   color: #0f172a;
   margin-top: 2.6rem;
@@ -173,7 +173,7 @@ main.content h2 {
 main.content h3 {
   font-family: $font-family-sans-serif;
   font-weight: 700;
-  font-size: 1.2rem;
+  font-size: 1.32rem;
   line-height: 1.35;
   color: #1e293b;
   margin-top: 1.9rem;
@@ -191,14 +191,14 @@ main.content h3 {
 
 .epigraph p {
   margin-bottom: 0.3rem;
-  font-size: 1.06rem;
+  font-size: 1.18rem;
   line-height: 1.58;
 }
 
 .epigraph p:has(.epigraph-author) {
   font-style: normal;
   font-family: $font-family-sans-serif;
-  font-size: 0.88rem;
+  font-size: 0.95rem;
   color: $text-muted;
   text-align: right;
   margin-top: 0.35rem;
@@ -228,8 +228,8 @@ main.content h3 {
 aside.margin-aside,
 div.aside {
   font-family: $font-family-sans-serif;
-  font-size: 0.88rem;
-  line-height: 1.55;
+  font-size: 0.98rem;
+  line-height: 1.56;
   color: $text-muted;
   border-top: 1px solid $border-subtle;
   padding-top: 0.5rem;
@@ -277,17 +277,17 @@ div.aside p {
   justify-content: space-between;
   align-items: baseline;
   gap: 0.4rem 1rem;
-  padding: 0.45rem 0.95rem;
+  padding: 0.48rem 0.95rem;
   background-color: #eef2f6;
   border-bottom: 1px solid $border-subtle;
   font-family: $font-family-sans-serif;
-  font-size: 0.82rem;
+  font-size: 0.88rem;
 }
 
 .crafting-snippet-location {
   font-family: $font-family-monospace;
   font-weight: 500;
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   color: #1e293b;
 }
 
@@ -311,10 +311,10 @@ div.aside p {
 
 .crafting-snippet pre.sourceCode {
   margin: 0 !important;
-  padding: 0.9rem 1rem !important;
+  padding: 0.95rem 1.05rem !important;
   font-family: $font-family-monospace;
-  font-size: 0.84rem;
-  line-height: 1.56;
+  font-size: 0.92rem;
+  line-height: 1.58;
   background-color: transparent !important;
   font-feature-settings: "liga" 0, "calt" 0;
 }
@@ -327,10 +327,10 @@ pre:not(.sourceCode) {
 }
 
 pre:not(.sourceCode) {
-  padding: 0.85rem 1rem;
+  padding: 0.9rem 1.05rem;
   font-family: $font-family-monospace;
-  font-size: 0.83rem;
-  line-height: 1.52;
+  font-size: 0.91rem;
+  line-height: 1.55;
   color: #1f2328;
 }
 
@@ -351,7 +351,7 @@ pre:not(.sourceCode) {
 .kernel-mirror p:has(.kernel-mirror-title) {
   font-family: $font-family-sans-serif;
   font-weight: 700;
-  font-size: 0.95rem;
+  font-size: 1.04rem;
   color: $accent;
   margin-bottom: 0.45rem;
 }
@@ -416,23 +416,23 @@ pre:not(.sourceCode) {
   margin-top: 0 !important;
   padding-bottom: 0.5rem;
   border-bottom: 1px solid $border-subtle;
-  font-size: 1.48rem;
+  font-size: 1.62rem;
 }
 
 .design-note h3 {
-  font-size: 1.12rem;
+  font-size: 1.24rem;
   color: #1e293b;
   margin-top: 1.5rem;
 }
 
 .inline-aside {
   margin: 1.15rem 0;
-  padding: 0.75rem 1.05rem;
+  padding: 0.8rem 1.1rem;
   background-color: #eef2f6;
   border-left: 3px solid $text-muted;
   border-radius: 0 5px 5px 0;
   font-family: $font-family-sans-serif;
-  font-size: 0.91rem;
+  font-size: 1rem;
   line-height: 1.58;
   color: #334155;
 }
@@ -461,7 +461,7 @@ pre:not(.sourceCode) {
 
 .book-figure .figure-caption {
   font-family: $font-family-sans-serif;
-  font-size: 0.86rem;
+  font-size: 0.94rem;
   color: $text-muted;
   margin-top: 0.75rem;
   margin-bottom: 0;
@@ -486,8 +486,8 @@ main.content li {
 
 main.content table {
   font-family: $font-family-sans-serif;
-  font-size: 0.92rem;
-  line-height: 1.52;
+  font-size: 1rem;
+  line-height: 1.54;
   margin: 1.5rem 0;
   border-collapse: collapse;
   width: 100%;

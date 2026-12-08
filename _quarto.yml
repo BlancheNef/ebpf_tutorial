@@ -1,0 +1,46 @@
+project:
+  type: book
+  output-dir: _book
+  resources:
+    - theme/fonts/*
+    - book/assets/*
+
+book:
+  title: "Crafting eBPF"
+  subtitle: "From Raw Bytecode to Linux Kernel Internals and Research Frontiers"
+  author: "Crafting eBPF Project"
+  date: "2026"
+  chapters:
+    - index.qmd
+    - part: "I. Welcome"
+      chapters:
+        - book/part1-welcome/01-introduction.qmd
+        - book/part1-welcome/02-a-map-of-the-territory.qmd
+
+filters:
+  - filters/snippet.lua
+
+format:
+  html:
+    lang: en
+    theme:
+      - cosmo
+      - theme/crafting.scss
+    css:
+      - theme/fonts.css
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    number-sections: false
+    code-copy: true
+    code-overflow: scroll
+    highlight-style: github
+    html-math-method: katex
+    reference-location: margin
+    citation-location: margin
+    cap-location: margin
+    grid:
+      sidebar-width: 255px
+      body-width: 820px
+      margin-width: 270px
+      gutter-width: 1.8rem

@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 680" width="680" height="680" role="img" aria-label="Architecture map of an eBPF program from user space across sys_bpf into the Linux kernel">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#334155"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f4c81"/>
+    </marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .zone-label { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; fill: #475569; }
+      .zone-label-k { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; fill: #0f4c81; }
+      .box-title { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .box-desc { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 12.2px; fill: #475569; }
+      .box-file { font-family: "JetBrains Mono", monospace; font-size: 11px; fill: #0f4c81; }
+      .pill-title { font-family: "JetBrains Mono", monospace; font-size: 12.2px; font-weight: 700; fill: #ffffff; }
+      .pill-sub { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11.5px; fill: #dbeafe; }
+      .edge-label { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11.5px; font-weight: 700; fill: #0f4c81; }
+      .edge-label-m { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11.5px; fill: #64748b; }
+      .border-tag { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; fill: #94a3b8; }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="680" height="680" fill="#ffffff"/>
+
+  <!-- ZONE 1: USER SPACE -->
+  <rect x="20" y="14" width="640" height="174" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="36" y="34" class="zone-label">USER SPACE (RING 3)</text>
+
+  <!-- Box 1: Frontend Compilation -->
+  <rect x="60" y="46" width="560" height="54" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="340" y="68" text-anchor="middle" class="box-title">1. Restricted Source &amp; Frontend Compilation</text>
+  <text x="340" y="88" text-anchor="middle" class="box-desc">Restricted C / Rust  →  Clang (-target bpf)  →  ELF object (.o, .maps, .BTF, .BTF.ext)</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="340" y1="100" x2="340" y2="120" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Box 2: Loader & CO-RE Relocation -->
+  <rect x="60" y="122" width="560" height="54" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="340" y="144" text-anchor="middle" class="box-title">2. User-Space Loader &amp; CO-RE Relocation</text>
+  <text x="340" y="164" text-anchor="middle" class="box-desc">Parse ELF · Create maps &amp; patch BPF_PSEUDO_MAP_FD · Adjust field offsets via /sys/kernel/btf/vmlinux</text>
+
+  <!-- SYSCALL CANYON LINE -->
+  <line x1="20" y1="232" x2="155" y2="232" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <line x1="525" y1="232" x2="660" y2="232" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="24" y="224" class="border-tag">SYSCALL BORDER</text>
+  <text x="656" y="224" text-anchor="end" class="border-tag">RING 3 → RING 0</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="340" y1="176" x2="340" y2="205" stroke="#0f4c81" stroke-width="2" marker-end="url(#arrow-accent)"/>
+
+  <!-- Pill 3: sys_bpf() -->
+  <rect x="160" y="208" width="360" height="48" rx="24" fill="#0f4c81"/>
+  <text x="340" y="229" text-anchor="middle" class="pill-title">3. syscall(__NR_bpf, BPF_PROG_LOAD, ...)</text>
+  <text x="340" y="246" text-anchor="middle" class="pill-sub">Capability check &amp; copy_from_user · kernel/bpf/syscall.c</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="340" y1="256" x2="340" y2="303" stroke="#0f4c81" stroke-width="2" marker-end="url(#arrow-accent)"/>
+
+  <!-- ZONE 2: KERNEL SPACE -->
+  <rect x="20" y="278" width="640" height="388" rx="10" fill="#f3f7fc" stroke="#b9d0e8" stroke-width="1.3"/>
+  <text x="36" y="298" class="zone-label-k">KERNEL SPACE (RING 0)</text>
+
+  <!-- Box 4: Verifier -->
+  <rect x="52" y="308" width="576" height="72" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.6"/>
+  <text x="340" y="330" text-anchor="middle" class="box-title">4. Static Verifier &amp; Post-Verification Lowering</text>
+  <text x="340" y="350" text-anchor="middle" class="box-desc">CFG check · tnum + 64/32-bit interval abstract interpretation · Pointer/lock safety · Pruning · Rewrites</text>
+  <text x="340" y="369" text-anchor="middle" class="box-file">kernel/bpf/verifier.c   ·   kernel/bpf/tnum.c</text>
+
+  <!-- Branching Arrows 4 -> 5B (left) and 4 -> 5A (right) -->
+  <path d="M 240 380 L 240 400 L 195 400 L 195 418" fill="none" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+  <text x="182" y="396" text-anchor="end" class="edge-label">Default (JIT Always On)</text>
+
+  <path d="M 440 380 L 440 400 L 495 400 L 495 418" fill="none" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow-muted)"/>
+  <text x="508" y="396" text-anchor="start" class="edge-label-m">Fallback</text>
+
+  <!-- Box 5B: JIT Compiler -->
+  <rect x="52" y="421" width="300" height="74" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.3"/>
+  <text x="202" y="443" text-anchor="middle" class="box-title">5B. Native JIT Compiler</text>
+  <text x="202" y="462" text-anchor="middle" class="box-desc">1:1 register map to x86-64 / ARM64</text>
+  <text x="202" y="482" text-anchor="middle" class="box-file">arch/x86/net/bpf_jit_comp.c</text>
+
+  <!-- Box 5A: Interpreter -->
+  <rect x="372" y="421" width="256" height="74" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="500" y="443" text-anchor="middle" class="box-title">5A. Bytecode Interpreter</text>
+  <text x="500" y="462" text-anchor="middle" class="box-desc">Computed-goto dispatch table</text>
+  <text x="500" y="482" text-anchor="middle" class="box-file">kernel/bpf/core.c</text>
+
+  <!-- Converge Arrows -> 6 -->
+  <line x1="202" y1="495" x2="202" y2="524" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+  <path d="M 500 495 L 500 511 L 285 511 L 285 524" fill="none" stroke="#64748b" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arrow-muted)"/>
+
+  <!-- Box 6: Attachment & Trampolines (left bottom) + Box 7: Runtime (right bottom) -->
+  <rect x="52" y="527" width="290" height="122" rx="6" fill="#ffffff" stroke="#b9d0e8" stroke-width="1.3"/>
+  <text x="197" y="551" text-anchor="middle" class="box-title">6. Hooks &amp; BPF Trampolines</text>
+  <text x="197" y="573" text-anchor="middle" class="box-desc">fentry / fexit trampolines · kprobe · tracepoint</text>
+  <text x="197" y="592" text-anchor="middle" class="box-desc">XDP / TC · LSM · struct_ops (sched_ext)</text>
+  <text x="197" y="616" text-anchor="middle" class="box-file">kernel/bpf/trampoline.c</text>
+  <text x="197" y="633" text-anchor="middle" class="box-file">kernel/sched/ext.c</text>
+
+  <!-- Bidirectional Arrow 6 <-> 7 -->
+  <line x1="344" y1="588" x2="378" y2="588" stroke="#334155" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+
+  <rect x="380" y="527" width="248" height="122" rx="6" fill="#ffffff" stroke="#b9d0e8" stroke-width="1.3"/>
+  <text x="504" y="551" text-anchor="middle" class="box-title">7. Kernel Runtime &amp; State</text>
+  <text x="504" y="573" text-anchor="middle" class="box-desc">Array &amp; Hash Maps · RingBuf</text>
+  <text x="504" y="592" text-anchor="middle" class="box-desc">bpf_arena · Helpers · BTF kfuncs</text>
+  <text x="504" y="616" text-anchor="middle" class="box-file">hashtab.c · ringbuf.c</text>
+  <text x="504" y="633" text-anchor="middle" class="box-file">arena.c · helpers.c</text>
+</svg>

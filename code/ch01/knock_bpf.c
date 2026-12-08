@@ -1,5 +1,5 @@
 // code/ch01/knock_bpf.c
-// 第 1 章配套实验：零黑盒依赖，用 16 字节手搓字节码敲响 Linux 内核 sys_bpf() 的大门
+// Chapter 1: Knocking on Linux's sys_bpf() door with 16 bytes of hand-crafted bytecode.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <linux/bpf.h>
@@ -9,10 +9,12 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-/* 直接封装裸系统调用：不依赖 libbpf，也不依赖 glibc 包装 */
+//> snippet: sys-bpf-wrapper
+/* Direct wrapper around raw __NR_bpf: no libbpf, no glibc helper. */
 static int sys_bpf(enum bpf_cmd cmd, union bpf_attr *attr, unsigned int size) {
     return (int)syscall(__NR_bpf, cmd, attr, size);
 }
+//< snippet: sys-bpf-wrapper
 
 int main(void) {
     printf("=== Crafting eBPF Ch01: Knocking on sys_bpf() ===\n");
@@ -22,8 +24,9 @@ int main(void) {
     printf("    sizeof(union bpf_attr)  = %zu bytes\n",
            sizeof(union bpf_attr));
 
+    //> snippet: raw-bytecode
     /*
-     * 手工构造世界上最小的合法 eBPF 程序（2 条指令 = 16 字节）：
+     * The smallest valid eBPF program (2 instructions = 16 bytes):
      *   insn[0]: r0 = 42   (BPF_ALU64 | BPF_MOV | BPF_K, dst=R0, imm=42)
      *   insn[1]: exit      (BPF_JMP   | BPF_EXIT)
      */
@@ -43,6 +46,7 @@ int main(void) {
             .imm = 0,
         },
     };
+    //< snippet: raw-bytecode
 
     printf("\n[2] Raw Bytecode (%zu instructions, %zu bytes):\n",
            sizeof(prog) / sizeof(prog[0]), sizeof(prog));
@@ -53,7 +57,8 @@ int main(void) {
         if (i % 8 == 7) printf("\n");
     }
 
-    /* 准备验证器日志缓冲区，偷听内核验证器的内心独白 */
+    //> snippet: prog-load-and-run
+    /* Capture the verifier's verbose reasoning trace at log_level = 2. */
     char log_buf[4096];
     memset(log_buf, 0, sizeof(log_buf));
 
@@ -73,8 +78,8 @@ int main(void) {
         int err = errno;
         printf("    Result: rejected with errno = %d (%s)\n", err, strerror(err));
         if (err == EPERM) {
-            printf("    -> 门卫拦住了我们！当前内核禁用了非特权 eBPF (需 CAP_BPF/CAP_NET_ADMIN)。\n");
-            printf("    -> 提示：试着运行 `sudo ./code/ch01/knock_bpf`，看看大门打开后的世界！\n");
+            printf("    -> Stopped at the gate! Unprivileged eBPF is disabled (needs CAP_BPF).\n");
+            printf("    -> Hint: run `sudo ./code/ch01/knock_bpf` to open the gate.\n");
         }
         if (log_buf[0] != '\0') {
             printf("\n--- Verifier Log ---\n%s--------------------\n", log_buf);
@@ -86,8 +91,8 @@ int main(void) {
     printf("\n--- Kernel Verifier Log (log_level=2) ---\n%s-----------------------------------------\n",
            log_buf);
 
-    /* 用 BPF_PROG_TEST_RUN 在内核态真正执行这段程序！ */
-    uint8_t dummy_pkt[14] = {0}; /* 最小以太网帧占位 */
+    /* Execute our verified bytecode inside Ring 0 via BPF_PROG_TEST_RUN. */
+    uint8_t dummy_pkt[14] = {0}; /* Minimum Ethernet frame placeholder */
     union bpf_attr run_attr;
     memset(&run_attr, 0, sizeof(run_attr));
     run_attr.test.prog_fd = (uint32_t)prog_fd;
@@ -102,5 +107,6 @@ int main(void) {
     }
 
     close(prog_fd);
+    //< snippet: prog-load-and-run
     return 0;
 }

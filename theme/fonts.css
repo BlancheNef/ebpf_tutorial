@@ -1,0 +1,126 @@
+/* Local + bundled @font-face declarations for Linux Libertine O, Linux Biolinum O, and JetBrains Mono */
+
+@font-face {
+  font-family: "Linux Libertine O";
+  src: local("Linux Libertine O"),
+       local("Linux Libertine"),
+       url("fonts/LinLibertine_R.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Linux Libertine O";
+  src: local("Linux Libertine O Italic"),
+       local("Linux Libertine Italic"),
+       url("fonts/LinLibertine_RI.otf") format("opentype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Linux Libertine O";
+  src: local("Linux Libertine O Semibold"),
+       url("fonts/LinLibertine_RZ.otf") format("opentype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Linux Libertine O";
+  src: local("Linux Libertine O Bold"),
+       local("Linux Libertine Bold"),
+       url("fonts/LinLibertine_RB.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Linux Libertine O";
+  src: local("Linux Libertine O Bold Italic"),
+       local("Linux Libertine Bold Italic"),
+       url("fonts/LinLibertine_RBI.otf") format("opentype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Linux Biolinum O";
+  src: local("Linux Biolinum O"),
+       local("Linux Biolinum"),
+       url("fonts/LinBiolinum_R.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Linux Biolinum O";
+  src: local("Linux Biolinum O Italic"),
+       local("Linux Biolinum Italic"),
+       url("fonts/LinBiolinum_RI.otf") format("opentype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Linux Biolinum O";
+  src: local("Linux Biolinum O Bold"),
+       local("Linux Biolinum Bold"),
+       url("fonts/LinBiolinum_RB.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Linux Biolinum O";
+  src: local("Linux Biolinum O Bold Italic"),
+       url("fonts/LinBiolinum_RBO.otf") format("opentype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: local("JetBrains Mono Regular"),
+       local("JetBrains Mono"),
+       url("fonts/JetBrainsMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: local("JetBrains Mono Italic"),
+       url("fonts/JetBrainsMono-Italic.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: local("JetBrains Mono Medium"),
+       url("fonts/JetBrainsMono-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: local("JetBrains Mono Bold"),
+       url("fonts/JetBrainsMono-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}

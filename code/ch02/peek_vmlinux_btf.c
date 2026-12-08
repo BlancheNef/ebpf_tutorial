@@ -1,6 +1,6 @@
 // code/ch02/peek_vmlinux_btf.c
-// 第 2 章配套实验：无需 root、零第三方依赖，直接解析当前运行内核的 /sys/kernel/btf/vmlinux，
-// 在真实内核的自描述类型图中定位 bpf_prog、bpf_map、bpf_verifier_env、bpf_reg_state 与 tnum！
+// Chapter 2: Read the running kernel's /sys/kernel/btf/vmlinux without root or libbpf,
+// and locate bpf_prog, bpf_map, bpf_verifier_env, bpf_reg_state, and tnum.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <linux/btf.h>
@@ -11,7 +11,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* 计算每一种 BTF_KIND 紧跟在 struct btf_type 后面的变长负载字节数 */
+//> snippet: btf-payload-size
+/* Compute the variable-length payload immediately following struct btf_type. */
 static size_t btf_type_payload_size(const struct btf_type *t) {
     uint32_t kind = BTF_INFO_KIND(t->info);
     uint32_t vlen = BTF_INFO_VLEN(t->info);
@@ -29,6 +30,7 @@ static size_t btf_type_payload_size(const struct btf_type *t) {
     default:                  return 0;
     }
 }
+//< snippet: btf-payload-size
 
 static int is_protagonist(const char *name) {
     static const char *targets[] = {
@@ -79,10 +81,11 @@ int main(void) {
         return 1;
     }
 
+    //> snippet: btf-walk-loop
     const uint8_t *type_sec = base + hdr->hdr_len + hdr->type_off;
     const char    *str_sec  = (const char *)(base + hdr->hdr_len + hdr->str_off);
 
-    uint32_t type_id = 1; /* BTF type_id 从 1 开始，0 代表 void */
+    uint32_t type_id = 1; /* BTF type IDs start at 1; 0 is reserved for void */
     uint32_t struct_cnt = 0, func_cnt = 0;
     size_t offset = 0;
 
@@ -101,7 +104,7 @@ int main(void) {
             printf("    -> [type_id=%6u] struct %-18s | size = %5u bytes | members = %3u\n",
                    type_id, name, t->size, vlen);
 
-            /* 顺手把三态数 struct tnum 的内部字段打印出来先睹为快！ */
+            /* Peek inside struct tnum right away for a preview of Chapter 17! */
             if (strcmp(name, "tnum") == 0) {
                 const struct btf_member *m = (const struct btf_member *)(t + 1);
                 for (uint32_t i = 0; i < vlen; i++) {
@@ -117,6 +120,7 @@ int main(void) {
         offset += step;
         type_id++;
     }
+    //< snippet: btf-walk-loop
 
     printf("\n[3] Territory Summary of Your Running Kernel:\n");
     printf("    Total BTF Type Nodes : %u\n", type_id - 1);

@@ -24,10 +24,10 @@ preview:
 
 serve:
 	@if [ ! -f _book/index.html ]; then "$(QUARTO)" render; fi
-	@echo "Serving _book/ at http://localhost:$(PORT)/"
+	@echo "Serving _book/ at http://localhost:$(PORT)/ (notes saved to notes/annotations.json)"
 	@WSL_IP=$$(hostname -I 2>/dev/null | awk '{print $$1}'); \
 	if [ -n "$$WSL_IP" ]; then echo "WSL IP URL       : http://$$WSL_IP:$(PORT)/"; fi
-	python3 -m http.server $(PORT) --directory _book
+	python3 scripts/serve_book.py --port $(PORT) --book-dir _book --notes-file notes/annotations.json
 
 open:
 	@if command -v cmd.exe >/dev/null 2>&1; then \

@@ -28,6 +28,9 @@ format:
       - theme/crafting.scss
     css:
       - theme/fonts.css
+      - theme/annotations.css
+    include-after-body:
+      - theme/annotations.html
     toc: true
     toc-depth: 3
     toc-location: left

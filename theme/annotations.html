@@ -1,0 +1,696 @@
+<script>
+(function () {
+  "use strict";
+
+  const STORAGE_KEY = "crafting_book_annotations_v1";
+  const API_URL = "/__api/annotations";
+  const COLORS = ["amber", "sky", "mint"];
+
+  let store = { version: 1, annotations: [] };
+  let serverBacked = false;
+  let activeTab = "page"; // "page" | "all"
+  let pendingSelection = null; // { quote, prefix, suffix, rect }
+  let editingId = null;
+  let selectedColor = "amber";
+
+  function currentPageKey() {
+    let p = window.location.pathname || "/index.html";
+    p = p.replace(/^\/+/, "");
+    if (!p || p.endsWith("/")) p += "index.html";
+    return p;
+  }
+
+  function currentChapterTitle() {
+    const h1 = document.querySelector("#title-block-header .title, main h1");
+    return h1 ? h1.textContent.trim() : document.title;
+  }
+
+  function getMainRoot() {
+    return document.getElementById("quarto-document-content") || document.querySelector("main.content");
+  }
+
+  function genId() {
+    return "ann_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+  }
+
+  // ---- Storage Layer (Server JSON with transparent localStorage fallback) ----
+
+  function loadLocalCache() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.annotations)) return parsed;
+      }
+    } catch (_) {}
+    return { version: 1, annotations: [] };
+  }
+
+  function saveLocalCache() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    } catch (_) {}
+  }
+
+  async function initStorage() {
+    store = loadLocalCache();
+    try {
+      const resp = await fetch(API_URL, { cache: "no-store" });
+      if (resp.ok) {
+        const remote = await resp.json();
+        if (remote && Array.isArray(remote.annotations)) {
+          serverBacked = true;
+          // If server file is empty but browser cache has notes, migrate them automatically
+          if (remote.annotations.length === 0 && store.annotations.length > 0) {
+            await persistStore();
+          } else {
+            store = remote;
+            saveLocalCache();
+          }
+        }
+      }
+    } catch (_) {
+      serverBacked = false;
+    }
+    updateStorageBadge();
+    applyHighlights();
+    renderDrawer();
+  }
+
+  async function persistStore() {
+    saveLocalCache();
+    if (!serverBacked) return;
+    try {
+      await fetch(API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(store),
+      });
+    } catch (_) {
+      // Keep localStorage copy even if server stopped
+    }
+  }
+
+  // ---- Text Node Indexing & W3C TextQuoteSelector Anchoring ----
+
+  function collectTextSegments(root) {
+    const segments = [];
+    let fullText = "";
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (p.closest(".craft-ui, script, style, button, .code-copy-button, .anchorjs-link")) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let node;
+    while ((node = walker.nextNode())) {
+      const start = fullText.length;
+      fullText += node.nodeValue;
+      segments.push({ node, start, end: fullText.length });
+    }
+    return { fullText, segments };
+  }
+
+  function rangeToOffsets(range, segments) {
+    let startOff = -1;
+    let endOff = -1;
+    for (const seg of segments) {
+      if (seg.node === range.startContainer) {
+        startOff = seg.start + range.startOffset;
+      }
+      if (seg.node === range.endContainer) {
+        endOff = seg.start + range.endOffset;
+      }
+    }
+    // Handle cases where selection starts/ends on an Element node rather than Text node
+    if (startOff === -1 || endOff === -1) {
+      for (const seg of segments) {
+        if (range.intersectsNode(seg.node)) {
+          if (startOff === -1) startOff = seg.start;
+          endOff = seg.end;
+        }
+      }
+    }
+    return { startOff, endOff };
+  }
+
+  function findQuoteOffset(fullText, quote, prefix, suffix) {
+    if (!quote) return -1;
+    const candidates = [];
+    let idx = fullText.indexOf(quote);
+    while (idx !== -1) {
+      candidates.push(idx);
+      idx = fullText.indexOf(quote, idx + 1);
+    }
+    if (candidates.length === 0) return -1;
+    if (candidates.length === 1) return candidates[0];
+
+    let bestIdx = candidates[0];
+    let bestScore = -1;
+    for (const pos of candidates) {
+      let score = 0;
+      if (prefix) {
+        const before = fullText.slice(Math.max(0, pos - prefix.length), pos);
+        for (let i = 1; i <= Math.min(before.length, prefix.length); i++) {
+          if (before[before.length - i] === prefix[prefix.length - i]) score++;
+          else break;
+        }
+      }
+      if (suffix) {
+        const after = fullText.slice(pos + quote.length, pos + quote.length + suffix.length);
+        for (let i = 0; i < Math.min(after.length, suffix.length); i++) {
+          if (after[i] === suffix[i]) score++;
+          else break;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = pos;
+      }
+    }
+    return bestIdx;
+  }
+
+  function clearHighlights(root) {
+    const marks = root.querySelectorAll("mark.craft-hl");
+    marks.forEach((m) => {
+      const parent = m.parentNode;
+      if (!parent) return;
+      while (m.firstChild) parent.insertBefore(m.firstChild, m);
+      parent.removeChild(m);
+      parent.normalize();
+    });
+  }
+
+  function wrapRange(segments, startOff, endOff, ann) {
+    // Wrap intersecting text node slices from back to front
+    const hits = [];
+    for (const seg of segments) {
+      if (seg.end <= startOff || seg.start >= endOff) continue;
+      const localStart = Math.max(0, startOff - seg.start);
+      const localEnd = Math.min(seg.node.nodeValue.length, endOff - seg.start);
+      if (localEnd > localStart) {
+        hits.push({ node: seg.node, localStart, localEnd });
+      }
+    }
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const { node, localStart, localEnd } = hits[i];
+      if (!node.parentNode) continue;
+      let target = node;
+      if (localEnd < target.nodeValue.length) {
+        target.splitText(localEnd);
+      }
+      if (localStart > 0) {
+        target = target.splitText(localStart);
+      }
+      const mark = document.createElement("mark");
+      mark.className = "craft-hl craft-hl-" + (ann.color || "amber") + (ann.note ? " craft-hl-has-note" : "");
+      mark.dataset.annId = ann.id;
+      if (ann.note) mark.title = ann.note;
+      mark.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openDrawerAndFocus(ann.id);
+      });
+      target.parentNode.insertBefore(mark, target);
+      mark.appendChild(target);
+    }
+  }
+
+  function applyHighlights() {
+    const root = getMainRoot();
+    if (!root) return;
+    clearHighlights(root);
+
+    const page = currentPageKey();
+    const pageAnns = store.annotations.filter((a) => a.page === page);
+    if (pageAnns.length === 0) return;
+
+    const { fullText, segments } = collectTextSegments(root);
+    const resolved = [];
+    for (const ann of pageAnns) {
+      const pos = findQuoteOffset(fullText, ann.quote, ann.prefix, ann.suffix);
+      if (pos !== -1) {
+        resolved.push({ ann, start: pos, end: pos + ann.quote.length });
+      }
+    }
+
+    // Apply from highest offset to lowest so earlier segment offsets stay valid
+    resolved.sort((a, b) => b.start - a.start);
+    let lastStart = Infinity;
+    for (const item of resolved) {
+      if (item.end > lastStart) continue; // skip overlapping duplicate ranges safely
+      wrapRange(segments, item.start, item.end, item.ann);
+      lastStart = item.start;
+    }
+  }
+
+  // ---- Build Floating UI DOM ----
+
+  function createUI() {
+    const wrap = document.createElement("div");
+    wrap.className = "craft-ui";
+    wrap.innerHTML = `
+      <div class="craft-sel-bar" id="craft-sel-bar" role="toolbar" aria-label="Annotate selection">
+        <button class="craft-color-dot craft-dot-amber" data-color="amber" title="Highlight (Amber)"></button>
+        <button class="craft-color-dot craft-dot-sky" data-color="sky" title="Highlight (Blue)"></button>
+        <button class="craft-color-dot craft-dot-mint" data-color="mint" title="Highlight (Green)"></button>
+        <span class="craft-sel-sep"></span>
+        <button class="craft-sel-btn" id="craft-open-editor">Annotate</button>
+      </div>
+
+      <div class="craft-editor-pop" id="craft-editor-pop" role="dialog" aria-label="Edit annotation">
+        <div class="craft-editor-quote" id="craft-editor-quote"></div>
+        <textarea class="craft-editor-textarea" id="craft-editor-text" placeholder="Write your note... (Ctrl+Enter to save)"></textarea>
+        <div class="craft-editor-footer">
+          <div class="craft-color-picker" id="craft-editor-colors">
+            <button class="craft-color-dot craft-dot-amber active" data-color="amber" title="Amber"></button>
+            <button class="craft-color-dot craft-dot-sky" data-color="sky" title="Blue"></button>
+            <button class="craft-color-dot craft-dot-mint" data-color="mint" title="Green"></button>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="craft-btn" id="craft-editor-cancel">Cancel</button>
+            <button class="craft-btn craft-btn-primary" id="craft-editor-save">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <button class="craft-fab" id="craft-fab" title="Toggle reading annotations">
+        <span>Notes</span>
+        <span class="craft-fab-badge" id="craft-fab-count">0</span>
+      </button>
+
+      <aside class="craft-drawer" id="craft-drawer" aria-label="Annotations panel">
+        <div class="craft-drawer-header">
+          <div class="craft-drawer-title-wrap">
+            <div class="craft-drawer-title">Annotations</div>
+            <div class="craft-storage-pill" id="craft-storage-pill">Checking storage...</div>
+          </div>
+          <button class="craft-drawer-close" id="craft-drawer-close" title="Close (Esc)">&times;</button>
+        </div>
+        <div class="craft-drawer-tabs">
+          <button class="craft-tab active" data-tab="page" id="craft-tab-page">This Chapter (0)</button>
+          <button class="craft-tab" data-tab="all" id="craft-tab-all">All Chapters (0)</button>
+        </div>
+        <div class="craft-drawer-body" id="craft-drawer-body"></div>
+        <div class="craft-drawer-footer">
+          <button class="craft-btn craft-btn-primary" id="craft-export-md">Export Markdown</button>
+          <div style="display:flex;gap:6px;">
+            <button class="craft-btn" id="craft-export-json">Export JSON</button>
+            <button class="craft-btn" id="craft-import-json">Import</button>
+            <input type="file" id="craft-import-input" accept="application/json" style="display:none;" />
+          </div>
+        </div>
+      </aside>
+    `;
+    document.body.appendChild(wrap);
+    wireEvents();
+  }
+
+  function updateStorageBadge() {
+    const pill = document.getElementById("craft-storage-pill");
+    if (!pill) return;
+    if (serverBacked) {
+      pill.textContent = "Synced -> notes/annotations.json";
+      pill.classList.remove("browser-only");
+    } else {
+      pill.textContent = "Browser localStorage (use `make serve` for file sync)";
+      pill.classList.add("browser-only");
+    }
+  }
+
+  function hideSelectionBar() {
+    const bar = document.getElementById("craft-sel-bar");
+    if (bar) bar.classList.remove("open");
+  }
+
+  function hideEditor() {
+    const pop = document.getElementById("craft-editor-pop");
+    if (pop) pop.classList.remove("open");
+    editingId = null;
+  }
+
+  function positionPopover(el, rect) {
+    el.classList.add("open");
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    let left = rect.left + rect.width / 2 - w / 2;
+    left = Math.max(12, Math.min(window.innerWidth - w - 12, left));
+    let top = rect.top - h - 10;
+    if (top < 12) top = rect.bottom + 10;
+    if (top + h > window.innerHeight - 12) top = Math.max(12, window.innerHeight - h - 12);
+    el.style.left = left + "px";
+    el.style.top = top + "px";
+  }
+
+  function setEditorColor(color) {
+    selectedColor = COLORS.includes(color) ? color : "amber";
+    document.querySelectorAll("#craft-editor-colors .craft-color-dot").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.color === selectedColor);
+    });
+  }
+
+  function openEditorForNew(selData, color) {
+    hideSelectionBar();
+    editingId = null;
+    pendingSelection = selData;
+    setEditorColor(color || "amber");
+    document.getElementById("craft-editor-quote").textContent = selData.quote;
+    const ta = document.getElementById("craft-editor-text");
+    ta.value = "";
+    positionPopover(document.getElementById("craft-editor-pop"), selData.rect);
+    ta.focus();
+  }
+
+  function openEditorForExisting(ann) {
+    hideSelectionBar();
+    editingId = ann.id;
+    pendingSelection = null;
+    setEditorColor(ann.color || "amber");
+    document.getElementById("craft-editor-quote").textContent = ann.quote;
+    const ta = document.getElementById("craft-editor-text");
+    ta.value = ann.note || "";
+    const rect = { left: window.innerWidth / 2 - 180, top: 120, width: 360, bottom: 160 };
+    positionPopover(document.getElementById("craft-editor-pop"), rect);
+    ta.focus();
+  }
+
+  async function saveAnnotation(noteText, color) {
+    const now = new Date().toISOString();
+    if (editingId) {
+      const target = store.annotations.find((a) => a.id === editingId);
+      if (target) {
+        target.note = noteText.trim();
+        target.color = color;
+        target.updatedAt = now;
+      }
+    } else if (pendingSelection) {
+      store.annotations.push({
+        id: genId(),
+        page: currentPageKey(),
+        chapterTitle: currentChapterTitle(),
+        quote: pendingSelection.quote,
+        prefix: pendingSelection.prefix,
+        suffix: pendingSelection.suffix,
+        note: noteText.trim(),
+        color: color || "amber",
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    hideEditor();
+    hideSelectionBar();
+    pendingSelection = null;
+    if (window.getSelection) window.getSelection().removeAllRanges();
+    await persistStore();
+    applyHighlights();
+    renderDrawer();
+  }
+
+  async function deleteAnnotation(id) {
+    store.annotations = store.annotations.filter((a) => a.id !== id);
+    await persistStore();
+    applyHighlights();
+    renderDrawer();
+  }
+
+  function openDrawerAndFocus(annId) {
+    const drawer = document.getElementById("craft-drawer");
+    drawer.classList.add("open");
+    activeTab = "page";
+    renderDrawer(annId);
+  }
+
+  function scrollToHighlight(annId) {
+    const mark = document.querySelector(`mark.craft-hl[data-ann-id="${annId}"]`);
+    if (!mark) return;
+    mark.scrollIntoView({ behavior: "smooth", block: "center" });
+    document.querySelectorAll(`mark.craft-hl[data-ann-id="${annId}"]`).forEach((m) => {
+      m.classList.add("craft-hl-pulse");
+      setTimeout(() => m.classList.remove("craft-hl-pulse"), 1400);
+    });
+  }
+
+  function formatTime(iso) {
+    if (!iso) return "";
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    } catch (_) {
+      return iso;
+    }
+  }
+
+  function renderDrawer(focusId) {
+    const page = currentPageKey();
+    const pageAnns = store.annotations.filter((a) => a.page === page);
+    const allAnns = store.annotations;
+
+    document.getElementById("craft-fab-count").textContent = String(pageAnns.length);
+    document.getElementById("craft-tab-page").textContent = `This Chapter (${pageAnns.length})`;
+    document.getElementById("craft-tab-all").textContent = `All Chapters (${allAnns.length})`;
+    document.getElementById("craft-tab-page").classList.toggle("active", activeTab === "page");
+    document.getElementById("craft-tab-all").classList.toggle("active", activeTab === "all");
+
+    const list = activeTab === "page" ? pageAnns : allAnns;
+    const body = document.getElementById("craft-drawer-body");
+    body.innerHTML = "";
+
+    if (list.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "craft-empty";
+      empty.innerHTML = "No annotations here yet.<br/>Select any passage in the chapter to highlight or add a note.";
+      body.appendChild(empty);
+      return;
+    }
+
+    for (const ann of [...list].reverse()) {
+      const card = document.createElement("div");
+      card.className = "craft-card craft-card-" + (ann.color || "amber") + (focusId === ann.id ? " focused" : "");
+
+      if (activeTab === "all") {
+        const ch = document.createElement("div");
+        ch.className = "craft-card-chapter";
+        ch.textContent = ann.chapterTitle || ann.page;
+        card.appendChild(ch);
+      }
+
+      const q = document.createElement("div");
+      q.className = "craft-card-quote";
+      q.textContent = "“" + ann.quote + "”";
+      q.title = ann.page === page ? "Jump to highlight" : "Open chapter";
+      q.addEventListener("click", () => {
+        if (ann.page === page) {
+          scrollToHighlight(ann.id);
+        } else {
+          window.location.href = "/" + ann.page;
+        }
+      });
+      card.appendChild(q);
+
+      if (ann.note) {
+        const n = document.createElement("div");
+        n.className = "craft-card-note";
+        n.textContent = ann.note;
+        card.appendChild(n);
+      }
+
+      const meta = document.createElement("div");
+      meta.className = "craft-card-meta";
+      const ts = document.createElement("span");
+      ts.textContent = formatTime(ann.updatedAt || ann.createdAt);
+      const acts = document.createElement("div");
+      acts.className = "craft-card-actions";
+
+      const editBtn = document.createElement("button");
+      editBtn.textContent = ann.note ? "Edit" : "Add Note";
+      editBtn.addEventListener("click", () => openEditorForExisting(ann));
+
+      const delBtn = document.createElement("button");
+      delBtn.className = "del";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", () => deleteAnnotation(ann.id));
+
+      acts.appendChild(editBtn);
+      acts.appendChild(delBtn);
+      meta.appendChild(ts);
+      meta.appendChild(acts);
+      card.appendChild(meta);
+      body.appendChild(card);
+
+      if (focusId === ann.id) {
+        setTimeout(() => card.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60);
+      }
+    }
+  }
+
+  function downloadFile(filename, text, mime) {
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function exportMarkdown() {
+    const grouped = new Map();
+    for (const ann of store.annotations) {
+      const key = ann.chapterTitle || ann.page;
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(ann);
+    }
+    const lines = ["# Reading Annotations", ""];
+    for (const [chapter, anns] of grouped.entries()) {
+      lines.push("## " + chapter, "");
+      for (const a of anns) {
+        lines.push("> " + a.quote.replace(/\n+/g, " "));
+        if (a.note) {
+          lines.push("", a.note);
+        }
+        lines.push("");
+      }
+    }
+    downloadFile("reading-annotations.md", lines.join("\n"), "text/markdown;charset=utf-8");
+  }
+
+  function wireEvents() {
+    // Capture text selection inside main content
+    document.addEventListener("mouseup", (e) => {
+      if (e.target.closest && e.target.closest(".craft-ui")) return;
+      setTimeout(() => {
+        const root = getMainRoot();
+        const sel = window.getSelection();
+        if (!root || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+          hideSelectionBar();
+          return;
+        }
+        const range = sel.getRangeAt(0);
+        if (!root.contains(range.commonAncestorContainer)) {
+          hideSelectionBar();
+          return;
+        }
+        const quote = sel.toString();
+        if (!quote || quote.trim().length < 2) {
+          hideSelectionBar();
+          return;
+        }
+        const { fullText, segments } = collectTextSegments(root);
+        const { startOff, endOff } = rangeToOffsets(range, segments);
+        if (startOff < 0 || endOff <= startOff) {
+          hideSelectionBar();
+          return;
+        }
+        const exactQuote = fullText.slice(startOff, endOff);
+        const prefix = fullText.slice(Math.max(0, startOff - 36), startOff);
+        const suffix = fullText.slice(endOff, endOff + 36);
+        const rect = range.getBoundingClientRect();
+        pendingSelection = { quote: exactQuote, prefix, suffix, rect };
+        positionPopover(document.getElementById("craft-sel-bar"), rect);
+      }, 10);
+    });
+
+    document.addEventListener("mousedown", (e) => {
+      if (e.target.closest && e.target.closest(".craft-ui")) return;
+      hideSelectionBar();
+      hideEditor();
+    });
+
+    // Quick 1-click highlight dots on selection toolbar
+    document.querySelectorAll("#craft-sel-bar .craft-color-dot").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (pendingSelection) {
+          saveAnnotation("", btn.dataset.color);
+        }
+      });
+    });
+
+    document.getElementById("craft-open-editor").addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (pendingSelection) openEditorForNew(pendingSelection, selectedColor);
+    });
+
+    document.querySelectorAll("#craft-editor-colors .craft-color-dot").forEach((btn) => {
+      btn.addEventListener("click", () => setEditorColor(btn.dataset.color));
+    });
+
+    document.getElementById("craft-editor-cancel").addEventListener("click", hideEditor);
+    document.getElementById("craft-editor-save").addEventListener("click", () => {
+      saveAnnotation(document.getElementById("craft-editor-text").value, selectedColor);
+    });
+
+    document.getElementById("craft-editor-text").addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        saveAnnotation(e.target.value, selectedColor);
+      }
+    });
+
+    document.getElementById("craft-fab").addEventListener("click", () => {
+      document.getElementById("craft-drawer").classList.toggle("open");
+      renderDrawer();
+    });
+
+    document.getElementById("craft-drawer-close").addEventListener("click", () => {
+      document.getElementById("craft-drawer").classList.remove("open");
+    });
+
+    document.querySelectorAll(".craft-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        activeTab = tab.dataset.tab;
+        renderDrawer();
+      });
+    });
+
+    document.getElementById("craft-export-md").addEventListener("click", exportMarkdown);
+    document.getElementById("craft-export-json").addEventListener("click", () => {
+      downloadFile("annotations.json", JSON.stringify(store, null, 2) + "\n", "application/json");
+    });
+
+    const importInput = document.getElementById("craft-import-input");
+    document.getElementById("craft-import-json").addEventListener("click", () => importInput.click());
+    importInput.addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (parsed && Array.isArray(parsed.annotations)) {
+          const existing = new Set(store.annotations.map((a) => a.id));
+          for (const a of parsed.annotations) {
+            if (a && a.quote && a.page && !existing.has(a.id)) {
+              store.annotations.push(a);
+            }
+          }
+          await persistStore();
+          applyHighlights();
+          renderDrawer();
+        }
+      } catch (err) {
+        alert("Failed to import JSON: " + err.message);
+      }
+      importInput.value = "";
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        hideSelectionBar();
+        hideEditor();
+        document.getElementById("craft-drawer").classList.remove("open");
+      }
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    createUI();
+    initStorage();
+  });
+})();
+</script>

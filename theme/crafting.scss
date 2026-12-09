@@ -36,8 +36,21 @@ $code-color: #1e293b;
 /*-- scss:rules --*/
 
 // ============================================================================
-// 1. Page Chrome & Sidebar Navigation
+// 1. Root Optical Scale, Page Chrome & Sidebar Navigation
 // ============================================================================
+
+// Explicitly override Quarto's default `:root { font-size: 11pt }` (~14.67px).
+// 21.5px root (~1.47x of 11pt) delivers comfortable reading at 100% browser zoom
+// on 27" QHD/HiDPI displays, compensating for Linux Libertine O's compact x-height.
+html:root {
+  font-size: 21.5px;
+}
+
+@media (max-width: 767.98px) {
+  html:root {
+    font-size: 17.5px;
+  }
+}
 
 body {
   background-color: $body-bg;
@@ -453,6 +466,7 @@ pre:not(.sourceCode) {
 
 .book-figure img,
 .book-figure svg {
+  width: min(100%, 820px);
   max-width: 100%;
   height: auto;
   display: block;

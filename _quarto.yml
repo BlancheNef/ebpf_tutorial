@@ -40,7 +40,7 @@ format:
     citation-location: margin
     cap-location: margin
     grid:
-      sidebar-width: 255px
-      body-width: 820px
-      margin-width: 270px
-      gutter-width: 1.8rem
+      sidebar-width: 310px
+      body-width: 1020px
+      margin-width: 330px
+      gutter-width: 2.2rem

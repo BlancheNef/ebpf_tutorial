@@ -265,7 +265,7 @@
 
       <div class="craft-editor-pop" id="craft-editor-pop" role="dialog" aria-label="Edit annotation">
         <div class="craft-editor-quote" id="craft-editor-quote"></div>
-        <textarea class="craft-editor-textarea" id="craft-editor-text" placeholder="Write your note... (Ctrl+Enter to save)"></textarea>
+        <textarea class="craft-editor-textarea" id="craft-editor-text" placeholder="Write your note... (Enter to save, Shift+Enter for newline)"></textarea>
         <div class="craft-editor-footer">
           <div class="craft-color-picker" id="craft-editor-colors">
             <button class="craft-color-dot craft-dot-amber active" data-color="amber" title="Amber"></button>
@@ -628,7 +628,7 @@
     });
 
     document.getElementById("craft-editor-text").addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         saveAnnotation(e.target.value, selectedColor);
       }

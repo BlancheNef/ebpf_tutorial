@@ -19,7 +19,7 @@ Before we dissect a single opcode bit, let’s climb to the ridge, trace **the c
 
 ## 2.1 The Seven Stops Across the Syscall Border
 
-In *Crafting Interpreters*, a language implementation climbs one continuous mountain: from source text up through scanning, parsing, analysis, and IR, then down into code generation and execution.
+A traditional compiler climbs one continuous mountain: from source text up through scanning, parsing, static analysis, and intermediate representations (IR), then back down through code generation into execution.
 
 ::: {.aside}
 **Two peaks, one border**  
@@ -131,7 +131,7 @@ Pure arithmetic inside an isolated function cannot observe or steer an operating
 
 ## 2.2 Shortcuts and Alternate Routes
 
-Just as *Crafting Interpreters* notes that not every language walks the whole mountain trail, four alternate routes on the eBPF map have sparked major systems and PL breakthroughs:
+Not every tool or research system walks the standard highway from Clang to the kernel JIT. Four alternate routes across this map have sparked major systems and PL breakthroughs:
 
 1. **Raw Bytecode Generation (Skipping Clang)**: The kernel’s `sys_bpf()` knows nothing about C or ELF—only `struct bpf_insn[]`. Tools like `systemd`, Go/Rust runtime filter generators, and our Chapters 4–9 programs parachute directly onto Stop 3.
 2. **Bytecode Superoptimization (*K2*, *Merlin*)**: LLVM optimizes for CPUs, not for `verifier.c`’s quirks. Research superoptimizers like **K2** (SIGCOMM ’21) and **Merlin** (ASPLOS ’24) insert a synthesis pass between Clang and `sys_bpf()`, using stochastic search and SMT equivalence checking to shrink verified bytecode and unlock 6%–20% speedups beyond `clang -O2`.

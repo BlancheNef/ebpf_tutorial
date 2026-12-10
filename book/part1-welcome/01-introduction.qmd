@@ -80,7 +80,7 @@ Once you can read `kernel/bpf/` fluently, you stop merely reading papers—you s
 
 ## 1.2 How the Book Is Organized
 
-If you have read *Crafting Interpreters*, this rhythm will feel immediately familiar. Across three parts and 30 chapters, we follow five simple conventions.
+Across three parts and 30 chapters, we follow a few simple conventions designed to keep our code transparent and our mental model sharp.
 
 ### 1.2.1 No hidden magic
 
@@ -103,7 +103,7 @@ Each Kernel Mirror box maps the small piece of C we just wrote directly to the e
 Historical trivia, weird ABI conventions, and subtle C caveats sit quietly in the right margin so they never interrupt the main narrative. (On narrow screens, they tuck neatly inline.)
 :::
 
-Like *Crafting Interpreters*, tangents, historical footnotes, and ABI quirks live in the right margin column rather than cluttering the main prose.
+Tangents, historical footnotes, and ABI quirks live in the right margin column rather than interrupting the main narrative flow.
 
 ### 1.2.4 Challenges and Design & Research Notes
 
@@ -116,7 +116,7 @@ Every chapter ends with two recurring features:
 
 ## 1.3 The First Journey: Speaking Raw eBPF
 
-In *Crafting Interpreters*, Part II builds a clean first interpreter to make the domain tangible before diving into low-level VM machinery. Our **Part II (Chapters 4–13)** plays the exact same role by **stripping away every layer of user-space magic**.
+Before we try to build our own verification and JIT engine, we need an unshakeable feel for the raw contract between user space and Ring 0. **Part II (Chapters 4–13)** builds that intuition from the ground up by **stripping away every layer of user-space magic**.
 
 For the first six chapters of Part II, we ban both `libbpf` and Clang:
 
@@ -183,7 +183,7 @@ Understanding the user-space side of the syscall border is only half the story. 
 4. State-space pruning via backward register liveness and precision backtracking;
 5. Speculative-execution hardening and post-verification instruction rewriting.
 
-Trying to absorb all five simultaneously overflows any human call stack. So in **Part III (Chapters 14–30)**—mirroring `clox` in *Crafting Interpreters*—we build our own clean, modular, `gdb`-friendly eBPF subsystem in user-space C called **`minibpf`**:
+Trying to absorb all five simultaneously overflows any human call stack. So in **Part III (Chapters 14–30)**, we untangle them by building our own clean, modular, `gdb`-friendly eBPF subsystem from scratch in user-space C called **`minibpf`**:
 
 * First, a bytecode interpreter with computed-goto dispatch (mirroring `kernel/bpf/core.c`).
 * Then, layer by layer, a real static Verifier: CFG checks, standalone `tnum` arithmetic (`kernel/bpf/tnum.c`), multi-width interval domains, branch refinement, stack/pointer memory safety, reference and spinlock tracking, liveness-guided state pruning, and post-verification instruction patching (`kernel/bpf/verifier.c`).

@@ -9,7 +9,7 @@ Inspired by the craft, clarity, and build-it-from-scratch spirit of Robert Nystr
 
 Most eBPF tutorials open on page one by telling you to clone `libbpf-bootstrap`, include a generated `vmlinux.h`, paste a function decorated with `SEC("kprobe/...")`, and type `make`. Seconds later, your terminal prints `Hello World`. Everything works—until the day you open `kernel/bpf/verifier.c` (more than 25,000 lines of dense kernel C) or try to read an eBPF paper from OSDI, SOSP, PLDI, or CAV. Suddenly, all that helpful scaffolding feels less like a bridge and more like a brick wall.
 
-This book takes the opposite road. Following the two-journey structure of *Crafting Interpreters*, we conquer Linux eBPF in three acts:
+This book takes the opposite road. Rather than treating the kernel as a black box, we conquer Linux eBPF in three progressive acts:
 
 1. **Part I — Welcome**: Map the entire territory from restricted C down to native JIT trampolines, and learn the eBPF register machine and 64-bit instruction encoding from first principles.
 2. **Part II — Speaking Raw eBPF**: Ban `libbpf`, `bcc`, and even Clang at first. Hand-assemble `struct bpf_insn` arrays in C, call `syscall(__NR_bpf, ...)` raw, argue directly with the kernel Verifier, wire up maps and ring buffers by hand, and then write our own minimalist ELF/BTF/CO-RE loader so no user-space magic remains.

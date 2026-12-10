@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "annotations": [
+    {
+      "id": "ann_mxfuss8u_tz0ku",
+      "page": "book/part1-welcome/01-introduction.html",
+      "chapterTitle": "1. Introduction",
+      "quote": "shrouded",
+      "prefix": " of computer science have long been ",
+      "suffix": " in arcane mystique: compilers (whos",
+      "note": "覆盖，隐藏",
+      "color": "mint",
+      "createdAt": "2026-12-09T08:15:51.294Z",
+      "updatedAt": "2026-12-09T08:16:12.491Z"
+    },
+    {
+      "id": "ann_mxfuu75c_i7mld",
+      "page": "book/part1-welcome/01-introduction.html",
+      "chapterTitle": "1. Introduction",
+      "quote": "arcane",
+      "prefix": " science have long been shrouded in ",
+      "suffix": " mystique: compilers (whose most fam",
+      "note": "神秘的，晦涩难懂的",
+      "color": "mint",
+      "createdAt": "2026-12-09T08:16:57.264Z",
+      "updatedAt": "2026-12-09T08:16:57.264Z"
+    },
+    {
+      "id": "ann_mxfuws8u_xgv11",
+      "page": "book/part1-welcome/01-introduction.html",
+      "chapterTitle": "1. Introduction",
+      "quote": "mystique",
+      "prefix": "e have long been shrouded in arcane ",
+      "suffix": ": compilers (whose most famous textb",
+      "note": "奥秘，神秘性",
+      "color": "mint",
+      "createdAt": "2026-12-09T08:18:57.918Z",
+      "updatedAt": "2026-12-09T08:19:03.432Z"
+    },
+    {
+      "id": "ann_mxfuymrp_a6myy",
+      "page": "book/part1-welcome/01-introduction.html",
+      "chapterTitle": "1. Introduction",
+      "quote": " provenance",
+      "prefix": "um), control-flow traversal, pointer",
+      "suffix": " tracking, RCU grace periods, and Sp",
+      "note": "出处，起源，来源",
+      "color": "mint",
+      "createdAt": "2026-12-09T08:20:24.133Z",
+      "updatedAt": "2026-12-09T08:20:24.133Z"
+    },
+    {
+      "id": "ann_mxfv1xcf_lhcy1",
+      "page": "book/part1-welcome/01-introduction.html",
+      "chapterTitle": "1. Introduction",
+      "quote": "hurls",
+      "prefix": "ter offset, and the kernel Verifier ",
+      "suffix": " a hundred lines of cryptic register",
+      "note": "猛扔，猛摔",
+      "color": "mint",
+      "createdAt": "2026-12-09T08:22:57.807Z",
+      "updatedAt": "2026-12-09T08:22:57.807Z"
+    },
+    {
+      "id": "ann_mxfv294j_zn1rq",
+      "page": "book/part1-welcome/01-introduction.html",
+      "chapterTitle": "1. Introduction",
+      "quote": "cryptic",
+      "prefix": "l Verifier hurls a hundred lines of ",
+      "suffix": " register dumps back at your termina",
+      "note": "神秘的，意义含糊的，晦涩的",
+      "color": "mint",
+      "createdAt": "2026-12-09T08:23:13.075Z",
+      "updatedAt": "2026-12-09T08:23:13.075Z"
+    },
+    {
+      "id": "ann_mxfv5bx9_c21x7",
+      "page": "book/part1-welcome/01-introduction.html",
+      "chapterTitle": "1. Introduction",
+      "quote": "inscrutable",
+      "prefix": "I, or CAV—treating the kernel as an ",
+      "suffix": " oracle is a dead end.\nThis book has",
+      "note": "神秘的，不可理解的",
+      "color": "mint",
+      "createdAt": "2026-12-09T08:25:36.669Z",
+      "updatedAt": "2026-12-09T08:25:36.669Z"
+    },
+    {
+      "id": "ann_mxfvstr0_qkrxu",
+      "page": "book/part1-welcome/01-introduction.html",
+      "chapterTitle": "1. Introduction",
+      "quote": " lose sleep over ",
+      "prefix": "dying abstract interpretation rarely",
+      "suffix": "RCU grace periods or NIC DMA rings; ",
+      "note": "为……瞎操心",
+      "color": "mint",
+      "createdAt": "2026-12-09T08:43:52.860Z",
+      "updatedAt": "2026-12-09T08:43:52.860Z"
+    },
+    {
+      "id": "ann_mxfwylwj_bq567",
+      "page": "book/part1-welcome/01-introduction.html",
+      "chapterTitle": "1. Introduction",
+      "quote": "pedagogical",
+      "prefix": "kes the real kernel larger than our ",
+      "suffix": " model.\n\n\n\n1.2.3 Margin Asides\n\n\nAsi",
+      "note": "教学的",
+      "color": "mint",
+      "createdAt": "2026-12-09T09:16:22.243Z",
+      "updatedAt": "2026-12-09T09:16:22.243Z"
+    },
+    {
+      "id": "ann_mxg3op6o_wwbxu",
+      "page": "book/part1-welcome/01-introduction.html",
+      "chapterTitle": "1. Introduction",
+      "quote": "uncannily",
+      "prefix": "Linux’s tnum.c and verifier.c feels ",
+      "suffix": " like reading code you wrote yoursel",
+      "note": "惊奇的，不同寻常的",
+      "color": "mint",
+      "createdAt": "2026-12-09T12:24:37.248Z",
+      "updatedAt": "2026-12-09T12:24:37.248Z"
+    },
+    {
+      "id": "ann_mxgwiwem_29hfm",
+      "page": "book/part1-welcome/02-a-map-of-the-territory.html",
+      "chapterTitle": "2. A Map of the Territory",
+      "quote": " ridge",
+      "prefix": "ingle opcode bit, let’s climb to the",
+      "suffix": ", trace the complete lifecycle of an",
+      "note": "",
+      "color": "mint",
+      "createdAt": "2026-12-10T01:51:55.534Z",
+      "updatedAt": "2026-12-10T01:51:55.534Z"
+    },
+    {
+      "id": "ann_mxgyqi48_jtzgs",
+      "page": "book/part1-welcome/02-a-map-of-the-territory.html",
+      "chapterTitle": "2. A Map of the Territory",
+      "quote": "provenance ",
+      "prefix": "ruct bpf_reg_state:\n\nPointers track ",
+      "suffix": "(PTR_TO_CTX, PTR_TO_STACK, PTR_TO_MA",
+      "note": "数据溯源，来源记录",
+      "color": "mint",
+      "createdAt": "2026-12-10T02:53:49.496Z",
+      "updatedAt": "2026-12-10T02:53:49.496Z"
+    },
+    {
+      "id": "ann_mxgyrn7b_kfn6i",
+      "page": "book/part1-welcome/02-a-map-of-the-territory.html",
+      "chapterTitle": "2. A Map of the Territory",
+      "quote": "subsumed",
+      "prefix": "), is_state_visited() prunes states ",
+      "suffix": " by previously verified states using",
+      "note": "把……归入较大的类别或群体",
+      "color": "mint",
+      "createdAt": "2026-12-10T02:54:42.743Z",
+      "updatedAt": "2026-12-10T02:54:42.743Z"
+    },
+    {
+      "id": "ann_mxgz5i9a_q2dcr",
+      "page": "book/part1-welcome/02-a-map-of-the-territory.html",
+      "chapterTitle": "2. A Map of the Territory",
+      "quote": "quirks.",
+      "prefix": "izes for CPUs, not for verifier.c’s ",
+      "suffix": " Research superoptimizers like K2 (S",
+      "note": "怪癖，古怪的习惯",
+      "color": "mint",
+      "createdAt": "2026-12-10T03:05:29.518Z",
+      "updatedAt": "2026-12-10T03:05:57.323Z"
+    }
+  ]
+}

@@ -8,8 +8,8 @@ project:
 book:
   title: "Crafting eBPF"
   subtitle: "From Raw Bytecode to Linux Kernel Internals and Research Frontiers"
-  author: "Crafting eBPF Project"
-  date: "2026"
+  author: "Gemini 4 Carbon"
+  date: "2026 12 9"
   chapters:
     - index.qmd
     - part: "I. Welcome"

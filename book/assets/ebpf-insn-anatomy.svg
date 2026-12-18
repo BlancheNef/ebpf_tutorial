@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 518" width="680" height="518" role="img" aria-label="Anatomy of a 64-bit eBPF instruction: 8-byte struct bpf_insn field layout, Byte 0 opcode bit splits for ALU/JMP versus Memory, and the two-slot 16-byte LD_IMM64 instruction">
+  <defs>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.8" markerHeight="6.8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f4c81"/>
+    </marker>
+    <style>
+      .zone-label { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; fill: #0f4c81; }
+      .zone-label-n { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; fill: #475569; }
+      .field-name { font-family: "JetBrains Mono", monospace; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .field-name-sm { font-family: "JetBrains Mono", monospace; font-size: 11.5px; font-weight: 700; fill: #0f172a; }
+      .field-name-w { font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 700; fill: #ffffff; }
+      .box-desc { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11.8px; fill: #475569; }
+      .byte-hdr { font-family: "JetBrains Mono", monospace; font-size: 10.5px; fill: #64748b; }
+      .mono-note { font-family: "JetBrains Mono", monospace; font-size: 11px; fill: #0f4c81; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="680" height="518" fill="#ffffff"/>
+
+  <!-- TIER 1: 8-BYTE struct bpf_insn LAYOUT -->
+  <rect x="20" y="14" width="640" height="148" rx="10" fill="#f3f7fc" stroke="#b9d0e8" stroke-width="1.3"/>
+  <text x="36" y="35" class="zone-label">1. STANDARD 64-BIT INSTRUCTION SLOT (struct bpf_insn = 8 BYTES)</text>
+
+  <!-- Byte Ruler Labels -->
+  <text x="74"  y="56" text-anchor="middle" class="byte-hdr">Byte 0</text>
+  <text x="150" y="56" text-anchor="middle" class="byte-hdr">Byte 1</text>
+  <text x="264" y="56" text-anchor="middle" class="byte-hdr">Bytes 2 – 3</text>
+  <text x="492" y="56" text-anchor="middle" class="byte-hdr">Bytes 4 – 7</text>
+
+  <!-- Byte 0: code -->
+  <rect x="36" y="64" width="76" height="56" fill="#0f4c81" stroke="#0f4c81" stroke-width="1.4"/>
+  <text x="74" y="88" text-anchor="middle" class="field-name-w">code</text>
+  <text x="74" y="106" text-anchor="middle" style="font-family:'Linux Biolinum O',sans-serif;font-size:11px;fill:#dbeafe;">8 bits</text>
+
+  <!-- Byte 1 low nibble: dst_reg -->
+  <rect x="112" y="64" width="38" height="56" fill="#ffffff" stroke="#0f4c81" stroke-width="1.3"/>
+  <text x="131" y="88" text-anchor="middle" class="field-name-sm">dst</text>
+  <text x="131" y="106" text-anchor="middle" class="byte-hdr">4b</text>
+
+  <!-- Byte 1 high nibble: src_reg -->
+  <rect x="150" y="64" width="38" height="56" fill="#ffffff" stroke="#0f4c81" stroke-width="1.3"/>
+  <text x="169" y="88" text-anchor="middle" class="field-name-sm">src</text>
+  <text x="169" y="106" text-anchor="middle" class="byte-hdr">4b</text>
+
+  <!-- Bytes 2..3: off -->
+  <rect x="188" y="64" width="152" height="56" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="264" y="88" text-anchor="middle" class="field-name">off (__s16)</text>
+  <text x="264" y="106" text-anchor="middle" class="box-desc">16-bit signed offset</text>
+
+  <!-- Bytes 4..7: imm -->
+  <rect x="340" y="64" width="304" height="56" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="492" y="88" text-anchor="middle" class="field-name">imm (__s32)</text>
+  <text x="492" y="106" text-anchor="middle" class="box-desc">32-bit signed immediate constant</text>
+
+  <!-- Nibble reminder note -->
+  <text x="36" y="144" class="mono-note">Little-endian Byte 1 tip: in hex, byte 0x6a packs high nibble src=R6 and low nibble dst=R10 (0xa).</text>
+
+  <!-- Arrow from Byte 0 down to Tier 2 -->
+  <path d="M 74 120 L 74 176" fill="none" stroke="#0f4c81" stroke-width="1.7" marker-end="url(#arrow-accent)"/>
+
+  <!-- TIER 2 LEFT: ALU & JUMP OPCODE BYTE -->
+  <rect x="20" y="180" width="312" height="172" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="36" y="201" class="zone-label">2A. BYTE 0 FOR MATH &amp; JUMPS (4 + 1 + 3)</text>
+  <text x="36" y="220" class="box-desc">Classes: ALU64 (0x7) · ALU (0x4) · JMP (0x5) · JMP32 (0x6)</text>
+
+  <text x="106" y="241" text-anchor="middle" class="byte-hdr">bits 7..4</text>
+  <text x="202" y="241" text-anchor="middle" class="byte-hdr">bit 3</text>
+  <text x="272" y="241" text-anchor="middle" class="byte-hdr">bits 2..0</text>
+
+  <rect x="36"  y="248" width="140" height="44" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="106" y="274" text-anchor="middle" class="field-name-sm">op (ADD, JEQ...)</text>
+
+  <rect x="176" y="248" width="52"  height="44" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="202" y="274" text-anchor="middle" class="field-name-sm">src</text>
+
+  <rect x="228" y="248" width="88"  height="44" fill="#0f4c81" stroke="#0f4c81" stroke-width="1.2"/>
+  <text x="272" y="274" text-anchor="middle" class="field-name-w">class</text>
+
+  <text x="36" y="315" class="box-desc">bit 3 = 0 (BPF_K): right input is imm</text>
+  <text x="36" y="334" class="box-desc">bit 3 = 1 (BPF_X): right input is src_reg</text>
+
+  <!-- TIER 2 RIGHT: MEMORY LOAD / STORE OPCODE BYTE -->
+  <rect x="348" y="180" width="312" height="172" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="364" y="201" class="zone-label-n">2B. BYTE 0 FOR MEMORY (3 + 2 + 3)</text>
+  <text x="364" y="220" class="box-desc">Classes: LDX (0x1) · STX (0x3) · ST (0x2) · LD (0x0)</text>
+
+  <text x="416" y="241" text-anchor="middle" class="byte-hdr">bits 7..5</text>
+  <text x="512" y="241" text-anchor="middle" class="byte-hdr">bits 4..3</text>
+  <text x="600" y="241" text-anchor="middle" class="byte-hdr">bits 2..0</text>
+
+  <rect x="364" y="248" width="105" height="44" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="416" y="274" text-anchor="middle" class="field-name-sm">mode</text>
+
+  <rect x="469" y="248" width="87"  height="44" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="512" y="274" text-anchor="middle" class="field-name-sm">size</text>
+
+  <rect x="556" y="248" width="88"  height="44" fill="#0f4c81" stroke="#0f4c81" stroke-width="1.2"/>
+  <text x="600" y="274" text-anchor="middle" class="field-name-w">class</text>
+
+  <text x="364" y="315" class="box-desc">mode: MEM (0x60) [reg+off] · ATOMIC (0xc0)</text>
+  <text x="364" y="334" class="box-desc">size: B (1B) · H (2B) · W (4B) · DW (8B)</text>
+
+  <!-- TIER 3: THE ONE 16-BYTE EXCEPTION (LD_IMM64) -->
+  <rect x="20" y="368" width="640" height="134" rx="10" fill="#f3f7fc" stroke="#b9d0e8" stroke-width="1.3"/>
+  <text x="36" y="389" class="zone-label">3. THE 16-BYTE WIDE EXCEPTION: LD_IMM64 (TWO CONSECUTIVE SLOTS)</text>
+
+  <!-- Slot 1 -->
+  <rect x="36"  y="403" width="286" height="52" rx="5" fill="#ffffff" stroke="#0f4c81" stroke-width="1.4"/>
+  <text x="48"  y="423" class="field-name-sm">insn[i]  ·  code = 0x18, dst = Rn</text>
+  <text x="48"  y="443" class="box-desc">imm holds lower 32 bits  (val[31:0])</text>
+
+  <!-- Plus connector -->
+  <text x="336" y="434" text-anchor="middle" class="field-name">+</text>
+
+  <!-- Slot 2 -->
+  <rect x="350" y="403" width="294" height="52" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <text x="362" y="423" class="field-name-sm">insn[i + 1]  ·  code = 0x00 (companion)</text>
+  <text x="362" y="443" class="box-desc">imm holds upper 32 bits  (val[63:32])</text>
+
+  <text x="36" y="483" class="mono-note">Result: Rn = ((uint64_t)(uint32_t)insn[i+1].imm &lt;&lt; 32) | (uint32_t)insn[i].imm</text>
+</svg>

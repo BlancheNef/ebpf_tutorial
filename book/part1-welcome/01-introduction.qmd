@@ -9,198 +9,222 @@ subtitle: "Part I · Welcome"
 [— G. K. Chesterton]{.epigraph-author}
 :::
 
-Two corners of computer science have long been shrouded in arcane mystique: **compilers** (whose most famous textbook literally puts a fire-breathing dragon on the cover) and **operating system kernels**.
+Suppose you are running a busy Linux server and want to ask a simple question: *“Which program keeps opening `/etc/passwd`?”* Or suppose a flood of junk network packets hits your network card, and you want to drop every packet on UDP port `9999` the instant it arrives—before the operating system wastes precious CPU time processing it.
 
-**Linux eBPF** sits dead center in the canyon where those two dragons meet.
+Where does code like that need to run?
 
-If you have ever clicked into `kernel/bpf/` inside the Linux source tree out of curiosity, you probably remember the sudden drop in oxygen. `verifier.c` alone weighs in at over 25,000 lines of tightly packed kernel C—weaving together abstract interpretation, tristate bitwise math (`tnum`), control-flow traversal, pointer provenance tracking, RCU grace periods, and Spectre speculative-execution masking. Right next door sit architecture-specific machine-code JIT compilers (`bpf_jit_comp.c`) and a self-describing binary type system (`btf.c`).
-
-Most tutorials gently steer you away from that curtain. *“Don’t worry about the internals,”* they say. *“Install `libbpf-bootstrap`, include `vmlinux.h`, write `SEC("kprobe/do_sys_openat2")`, and let the framework handle the dark arts.”*
-
-Everything feels effortless—until one afternoon you tweak a loop bound or pointer offset, and the kernel Verifier hurls a hundred lines of cryptic register dumps back at your terminal:
+It cannot live inside an ordinary user program. By the time a normal program hears about a network packet or a file access, the **operating system kernel** has already done most of the work. The kernel is the master program sitting directly on top of the hardware, mediating every network frame, disk read, memory page, and CPU time slice. If you want to observe or steer the machine at full speed, your code has to run *inside* the kernel.
 
 ::: {.aside}
-**Decoding the oracle**  
-`R1_w=pkt(id=0,off=0,r=14)` tells you register `R1` holds a packet pointer with 14 verified readable bytes (one Ethernet header), while `R2_w=scalar(...)` has an unbounded lower limit (`INT64_MIN`), so the Verifier refuses to add it to a packet pointer. (Curious about that `_w` suffix? Save that thought for Challenge 1.)
+**Rings of privilege**  
+On x86-64 CPUs, hardware enforces privilege levels called *rings*. Ordinary applications run in **Ring 3** (User Space), fenced in by virtual memory. The OS kernel runs in **Ring 0** (Kernel Space), with unrestricted access to every byte of physical RAM and every hardware device.
 :::
 
-```text
-math between pkt pointer and register with unbounded min value is not allowed
-R1_w=pkt(id=0,off=0,r=14) R2_w=scalar(smin=-9223372036854775808,smax=9223372036854775807)
-```
+For decades, putting custom code into Linux left you with two painful choices:
 
-In that instant, the friendly abstraction becomes an opaque wall. If you only want a quick tracing script, pasting the error into a search bar might get you through the afternoon. But if your goal is to **read `kernel/bpf/` as fluently as application code**—or to **spot an unsoundness, scalability wall, or new extensibility opportunity worthy of OSDI, SOSP, SIGCOMM, PLDI, or CAV**—treating the kernel as an inscrutable oracle is a dead end.
+1. **Modify the kernel source tree and reboot.** Fine if you are developing an OS in a lab; impossible on thousands of live production servers that cannot afford downtime.
+2. **Load a kernel module (`.ko`).** Linux lets administrators plug compiled C code straight into the running kernel at runtime. It runs at full hardware speed—but without a safety net.
 
-This book has one goal: **to walk behind the curtain, take every gear of this in-kernel virtual machine apart, build our own working version from scratch, and map every single piece back onto the real Linux kernel source tree.** By the time we finish, those 25,000 lines of `verifier.c` will stop looking like a dragon and start looking like old friends.
+Think about what happens when an ordinary C program in **User Space** dereferences a `NULL` pointer or writes past the end of an array. The CPU’s memory hardware traps the bad address, the kernel steps in like a patient adult, prints `Segmentation fault`, and terminates that one misbehaving process. Your browser, your database, and the rest of the machine keep humming along.
 
----
+Inside the **Kernel**, *there is no adult above you*. Kernel code shares one giant, unprotected address space with every driver, filesystem, and password buffer on the machine. One null-pointer dereference, one accidental infinite loop, or one forgotten lock inside a kernel module freezes the entire computer on the spot—a **Kernel Panic**.
 
-## 1.1 Why Learn This Stuff?
+**Linux eBPF** was born to escape this dilemma.
 
-There is no shortage of guides teaching you how to *use* eBPF for packet filtering or observability. Why go all the way down to raw 64-bit bytecode, build our own Verifier and x86-64 JIT, and dissect Linux kernel internals? Three reasons.
+Here is the core idea of eBPF in one sentence: **what if user space could hand the running kernel a small binary program, and—before executing a single instruction—a strict inspector inside the kernel checked every possible path through that program to prove it can never crash, never touch forbidden memory, and never loop forever?**
 
-### 1.1.1 Little sandboxes are reshaping OS kernels
-
-For forty years, operating systems textbooks framed kernel architecture as a zero-sum rivalry: **monolithic kernels** were fast but rigid and fragile (one null-pointer dereference in a `.ko` module brings down the entire machine); **microkernels** were modular and isolated, but paid dearly for cross-address-space IPC.
-
-eBPF quietly carved out a **third path**: keep the speed of a single privileged address space, but embed a **statically verified virtual machine** right inside Ring 0 so user space can hot-load custom logic safely on demand.
-
-What began as a humble packet filter has become Linux’s programmable nervous system:
-
-* **High-speed networking (XDP & TC)**: Process tens of millions of packets per second directly inside the NIC driver’s DMA ring before Linux even allocates an `sk_buff`, powering load balancers, DDoS scrubbers, and cloud-native dataplanes like Cilium.
-* **Zero-intrusion observability**: Attach nanosecond-overhead probes (`fentry`, tracepoints, `uprobe`) to live production kernels and applications without restarting a single process.
-* **Programmable security (BPF LSM)**: Enforce fine-grained, dynamic access-control policies directly on Linux Security Module hooks.
-* **Extensible core subsystems (`sched_ext` & storage bypass)**: Starting in Linux 6.12, `sched_ext` lets user-loaded eBPF programs replace the entire system CPU scheduler—complete with a kernel watchdog that safely falls back if your scheduler misbehaves. In storage research, systems like *XRP* (OSDI ’22) traverse B+ trees inside NVMe interrupt handlers, bypassing the kernel filesystem stack altogether.
-
-### 1.1.2 The ultimate PL × Systems workout
-
-Computer science curricula often separate **programming languages (PL)** and **systems** into non-overlapping universes. People studying abstract interpretation rarely lose sleep over RCU grace periods or NIC DMA rings; kernel hackers rarely derive reduced products over bitwise lattices.
-
-Inside `kernel/bpf/`, those two worlds collide head-on:
-
-* Proving pointer memory safety brings **abstract interpretation**, **reduced-product domains** (`tnum` × 64/32-bit signed/unsigned intervals), **affine resource tracking**, and **backward liveness analysis** to life.
-* Watching a legal C loop fail verification after `clang -O2` exposes the deep tension between **compiler optimizations and static verifier trackability**.
-* Translating verified bytecode into native execution takes you straight into **x86-64 JIT code generation**, **multi-pass jump relaxation**, and **live binary patching via BPF trampolines**.
-* Discovering how a statically proven bounds check can still leak secrets brings you face to face with **CPU speculative execution and Spectre v1 pointer masking**.
-
-It is hard to name another real-world codebase that packs compilers, formal verification, OS concurrency, and microarchitectural security so tightly into one directory.
-
-### 1.1.3 One more reason: it is young, and full of seams
-
-Half-century-old POSIX abstractions are polished smooth; it is hard to find fresh cracks to pry open. eBPF is the opposite. Every Linux release lands thousands of new lines in `kernel/bpf/`—bounded loops, open-coded iterators, BTF-typed `kfuncs`, `struct_ops`, 4 GB shared `bpf_arena` address spaces, and BPF exceptions.
-
-Rapid evolution leaves **seams**, and every seam is a fertile research problem:
-
-* Because the kernel Verifier relies on heuristic, non-relational path exploration under tight latency budgets, it suffers both **imprecision** (false alarms that reject safe programs, motivating verifier-aware compilation and superoptimization) and **unsoundness** (subtle abstract-domain bugs that accept unsafe programs and turn into kernel privilege-escalation CVEs, motivating SMT-based formal verification of the Verifier itself).
-* As eBPF edges closer to general-purpose kernel programming, the community is actively debating whether safety belongs in a 25,000-line in-kernel bytecode verifier, a safe systems language compiler (like Rust-based *Rex*), or Proof-Carrying Code.
-
-Once you can read `kernel/bpf/` fluently, you stop merely reading papers—you start spotting the next ones yourself.
+Once that inspector—called **the Verifier**—stamps its approval, a second component inside the kernel—**the Just-in-Time (JIT) compiler**—translates those checked instructions directly into native CPU machine code. Your logic now runs inside Ring 0 at near-native C speed, with zero reboot and zero risk of bringing down the machine.
 
 ---
 
-## 1.2 How the Book Is Organized
+## 1.1 Why Look Behind the Curtain?
 
-Across three parts and 30 chapters, we follow a few simple conventions designed to keep our code transparent and our mental model sharp.
+If you search online for an eBPF tutorial today, almost every guide starts by handing you a high-level toolkit (`libbpf`, `bpftrace`, or `bcc`). You copy a C function decorated with a magic macro, run `make`, and watch output scroll across your terminal.
 
-### 1.2.1 No hidden magic
+High-level wrappers are wonderful when everything goes right. The trouble starts the moment you write a slightly tricky loop or pointer offset, and the kernel Verifier slams the door shut with fifty lines of cryptic register diagnostics. Suddenly, that friendly wrapper feels like a brick wall.
 
-Every companion program in `code/` is written in **dependency-free standard C**—needing only `gcc` (plus `clang` from Chapter 10 onward) and the Linux UAPI headers already on your machine (`/usr/include/linux/bpf.h`). Even better, every code block in this book is **extracted automatically at build time from the real compilable C files**, complete with a header bar naming the exact file and function where it belongs.
+If your goal is merely to run off-the-shelf monitoring scripts, treating the kernel as a black box is fine. But if you want to **read the Linux kernel’s `kernel/bpf/` source code with genuine confidence**—or **publish original systems, compiler, or verification research**—we have to walk behind the curtain and see how the clockwork actually turns. Doing so pays off in three ways.
 
-### 1.2.2 Kernel Mirrors
+### 1.1.1 A quiet revolution in operating systems
 
-Whenever we build or test a mechanism, a dedicated callout box anchors our clean user-space code directly to the real Linux 6.x kernel source tree:
+What started as a modest mechanism for filtering network packets has grown into Linux’s general-purpose extension engine:
+
+* **High-speed networking**: Cloud dataplanes (such as Cilium and Cloudflare’s DDoS defenses) run eBPF inside network-card drivers to inspect, route, or drop tens of millions of packets per second before the rest of the OS networking stack even wakes up.
+* **Live system observability**: Engineers attach tiny eBPF probes to kernel functions and user applications in production to measure microsecond latencies without restarting a single service.
+* **Security enforcement**: Security tools attach eBPF policies directly to kernel permission checkpoints to block suspicious file or network activity on the fly.
+* **Customizable core subsystems**: Modern Linux (6.12+) even lets developers write custom CPU thread schedulers in eBPF (`sched_ext`) and hot-swap them into a running machine—if the custom scheduler stalls, a kernel watchdog cleanly unloads it and falls back to the default scheduler without crashing.
+
+### 1.1.2 Where systems and compilers meet
+
+Most computer science courses keep **operating systems** and **programming languages** in separate rooms. Systems classes talk about system calls, memory pages, and hardware interrupts; compiler classes talk about bytecode, static program analysis, and machine-code generation.
+
+Inside `kernel/bpf/`, both halves live under one roof. An eBPF program is compiled into bytecode for a miniature virtual CPU, proved safe by a static analyzer inside the kernel (`kernel/bpf/verifier.c`), and translated into native x86-64 or ARM64 instructions by an in-kernel JIT compiler. Studying it hands-on is one of the best workouts in all of computer science.
+
+### 1.1.3 It is young, evolving, and full of research seams
+
+Classic OS subsystems like virtual memory or POSIX files have been polished for half a century. eBPF, by contrast, is changing rapidly with every Linux release—and rapid growth leaves **seams**.
+
+Think about the Verifier’s job: in a few milliseconds, using minimal kernel memory, it must decide whether an arbitrary binary program is safe. Because perfect static analysis is impossible in general, Linux’s Verifier relies on clever approximations. Sometimes those approximations are **too strict** (*imprecision*): they reject a perfectly safe program, frustrating developers and inspiring research into smarter compilers and bytecode optimizers. Occasionally, an approximation has a subtle math bug that makes it **too permissive** (*unsoundness*): it approves a clever malicious program, creating a serious kernel security vulnerability and inspiring research into formal mathematical verification.
+
+Once you understand how the pieces actually work in C, research papers at OSDI, SOSP, SIGCOMM, ASPLOS, PLDI, and CAV stop looking intimidating—and you start spotting open research problems of your own.
+
+---
+
+## 1.2 How This Book Works
+
+Linux kernel internals have a reputation for being brutal to learn, mostly because people try to swallow ten unfamiliar concepts in a single afternoon. We are in no rush. Throughout this book, we follow four ground rules.
+
+### 1.2.1 One new idea at a time
+
+We only assume you are comfortable reading and writing plain C (`struct`s, pointers, arrays, bit operations) and running commands in a Linux terminal. Whenever eBPF touches an unfamiliar topic from operating systems, binary file formats, static analysis, or CPU machine code, **we will pause and dedicate an entire chapter to building that prerequisite from scratch** before using it.
+
+### 1.2.2 Zero-magic, source-synced code
+
+Every companion program under `code/` is written in plain, dependency-free C using only `gcc` and standard Linux headers (`/usr/include/linux/bpf.h`). Better yet, every C listing in this book is pulled automatically from those real source files when the book is built, labeled with the exact file and function where it lives. If it renders on the page, it compiles and runs.
+
+### 1.2.3 Two climbs: first from user space, then inside the engine
+
+Our journey unfolds in two big halves across six parts:
+
+* **Speaking raw eBPF from user space (Parts I–III)**: First we learn the tiny virtual CPU and its 64-bit instructions, talk straight to the running Linux kernel using raw system calls (no `libbpf`, no hidden macros), wire up shared kernel data structures by hand, and build our own miniature program loader in C.
+* **Building `minibpf` & reading `kernel/bpf/` (Parts IV–VI)**: Then we step across the kernel boundary. Reading a 25,000-line kernel file like `kernel/bpf/verifier.c` cold is overwhelming because five distinct jobs are braided together in the same functions. So we first build our own clean, modular user-space C engine—**`minibpf`**—one small layer per chapter: first a working interpreter, then a step-by-step static Verifier, and finally a native x86-64 JIT compiler.
+
+### 1.2.4 Kernel Mirrors, Asides, Challenges, and Notes
+
+::: {.aside}
+**Margin asides**  
+Short historical notes, C quirks, and Linux trivia live quietly out here in the right margin so they never break your reading flow.
+:::
+
+Alongside the code, every chapter includes four recurring guides:
 
 ::: {.kernel-mirror}
-[Kernel Mirror · `kernel/bpf/example.c`]{.kernel-mirror-title}
+[Kernel Mirror · `kernel/bpf/...`]{.kernel-mirror-title}
 
-Each Kernel Mirror box maps the small piece of C we just wrote directly to the exact file, struct, and function inside Linux 6.x—and highlights the extra industrial machinery (RCU, 32-bit subregister nuances, Spectre mitigations) that makes the real kernel larger than our pedagogical model.
+Whenever we test a feature or build a piece of `minibpf`, a **Kernel Mirror** box points you to the exact `.c` file and function name in the real Linux 6.x source tree—explaining why the production kernel looks the way it does without forcing you to read 20,000 lines at once.
 :::
 
-### 1.2.3 Margin Asides
-
-::: {.aside}
-**Asides live out here!**  
-Historical trivia, weird ABI conventions, and subtle C caveats sit quietly in the right margin so they never interrupt the main narrative. (On narrow screens, they tuck neatly inline.)
-:::
-
-Tangents, historical footnotes, and ABI quirks live in the right margin column rather than interrupting the main narrative flow.
-
-### 1.2.4 Challenges and Design & Research Notes
-
-Every chapter ends with two recurring features:
-
-* **Challenges**: 2–3 hands-on experiments, kernel source archaeology prompts, or open-ended research questions.
-* **Design & Research Note**: A short essay stepping back from *how* Linux works to ask *why* it was built that way, what broke in practice, and how top-venue papers (*PREVAIL*, *Agni*, *K2*, *Merlin*, *Jitterbug*, *XRP*, *Rex*) challenge or improve it.
+At the end of each chapter, **Challenges** give you small hands-on experiments to try on your own machine, and a **Design & Research Note** steps back to explore the *why* behind Linux’s design choices and how recent research papers challenge or extend them.
 
 ---
 
-## 1.3 The First Journey: Speaking Raw eBPF
+## 1.3 First Contact: Knocking on the Kernel’s Door
 
-Before we try to build our own verification and JIT engine, we need an unshakeable feel for the raw contract between user space and Ring 0. **Part II (Chapters 4–13)** builds that intuition from the ground up by **stripping away every layer of user-space magic**.
+Before we look at any maps or architectural diagrams, let’s touch the real thing. Right now, in about sixty lines of plain C (`code/ch01/knock_bpf.c`), we are going to hand-craft a tiny two-instruction eBPF program in memory, knock on your running Linux kernel’s door, and ask Ring 0 to verify and execute it.
 
-For the first six chapters of Part II, we ban both `libbpf` and Clang:
+Let’s unpack the three unfamiliar ingredients gently before looking at the code.
 
-1. We hand-craft 64-bit `struct bpf_insn` arrays directly in C and build a tiny disassembler to inspect our own bytes.
-2. We pack `union bpf_attr` manually and call `syscall(__NR_bpf, BPF_PROG_LOAD, ...)` raw.
-3. We deliberately write buggy bytecode to provoke the Verifier and learn to read its verbose abstract-state logs line by line.
-4. We create maps and memory-map lock-free ring buffers by hand—and then in **Chapters 10–12**, we build our own 300-line C loader that parses Clang ELF objects, reads BTF type graphs, and applies CO-RE field relocations.
+### Ingredient 1: Calling the kernel directly (`syscall`)
 
-### First Contact: Knocking on `sys_bpf()`
+How does a normal C program ask the Linux kernel to do something? Through a **system call**. When you call a familiar function like `read()` or `open()`, the C standard library (`glibc`) puts a system-call ID number and your arguments into CPU registers and executes a special hardware instruction (`syscall` on x86-64) that switches the CPU from User Space (Ring 3) into the Kernel (Ring 0).
 
-Let’s not wait until Chapter 4 to touch the real Linux kernel. Right now, let’s write a tiny, zero-dependency C program (`code/ch01/knock_bpf.c`) that knocks straight on your running kernel’s `bpf()` system call.
+Nearly everything in eBPF—loading a program, creating a data table, testing bytecode—goes through a single Linux system call named **`bpf()`**. Because `glibc` does not ship a built-in C wrapper function for `bpf()`, we write our own three-line helper using `<sys/syscall.h>` and the constant `__NR_bpf`:
 
-Because `glibc` still provides no standard wrapper for `bpf()`, we start with a three-line raw syscall helper:
-
-```{.c snippet="code/ch01/knock_bpf.c" region="sys-bpf-wrapper" location="code/ch01/knock_bpf.c" note="Direct __NR_bpf wrapper without libbpf"}
+```{.c snippet="code/ch01/knock_bpf.c" region="sys-bpf-wrapper" location="code/ch01/knock_bpf.c" note="Direct __NR_bpf system-call wrapper without any external library"}
 ```
 
-Next, inside `main()`, we hand-assemble the smallest legal eBPF program on earth—just **two 64-bit instructions (16 bytes)**: load `42` into return register `R0`, and `exit`.
+That function takes three arguments: *what command* we want (`cmd`, such as “load a program”), a pointer to a C `union` holding the command’s parameters (`attr`), and `sizeof(*attr)`.
+
+### Ingredient 2: Sixteen bytes of bytecode
+
+What does an eBPF program actually look like when it crosses into the kernel? Not C source text! The kernel knows nothing about C syntax. It expects a flat array of fixed-size, **8-byte binary instructions**, represented in `/usr/include/linux/bpf.h` by `struct bpf_insn`.
+
+We will unpack every field of `struct bpf_insn` calmly across Chapters 3 and 4. For today, you only need one mental image: the eBPF virtual machine has a 64-bit register named **`R0`** that holds a program’s return value—just like `return 42;` at the end of `main()` in C.
+
+So the smallest sensible eBPF program on earth has just **two instructions** (16 bytes total):
+
+1. **Instruction 0**: Put the number `42` into register `R0` (`r0 = 42`).
+2. **Instruction 1**: Stop running and return (`exit`).
 
 ::: {.aside}
 **Why 42?**  
-An obligatory nod to *The Hitchhiker’s Guide to the Galaxy*. Notice how `42` appears in little-endian hex below as `2a 00 00 00`—we will unpack every single bitfield of `struct bpf_insn` in Chapter 3.
+A traditional programmer’s nod to Douglas Adams’s *The Hitchhiker’s Guide to the Galaxy*. In hexadecimal, decimal `42` is `0x2a`—keep an eye out for `2a` when we print the raw bytes!
 :::
 
-```{.c snippet="code/ch01/knock_bpf.c" region="raw-bytecode" location="code/ch01/knock_bpf.c · main()" note="Two hand-crafted 64-bit eBPF instructions"}
+Here is how we place those two 8-byte instructions in a plain C array:
+
+```{.c snippet="code/ch01/knock_bpf.c" region="raw-bytecode" location="code/ch01/knock_bpf.c · main()" note="Two 8-byte eBPF instructions: r0 = 42; exit"}
 ```
 
-Finally, we populate `union bpf_attr`, ask the Verifier for its most verbose trace (`log_level = 2`), submit our 16 bytes via `BPF_PROG_LOAD`, and—if the kernel grants us a file descriptor—execute the program inside Ring 0 with `BPF_PROG_TEST_RUN`:
+Don’t worry about `BPF_ALU64 | BPF_MOV | BPF_K` yet; it is simply a numeric opcode (`0xb7`) telling the virtual machine “copy a constant number into a 64-bit register.”
 
-```{.c snippet="code/ch01/knock_bpf.c" region="prog-load-and-run" location="code/ch01/knock_bpf.c · main()" note="Load via BPF_PROG_LOAD and execute in-kernel via BPF_PROG_TEST_RUN"}
+### Ingredient 3: Loading, reading the Verifier’s diary, and running
+
+Now we fill out the kernel’s parameter form (`union bpf_attr`) and call `sys_bpf(BPF_PROG_LOAD, ...)`. Notice two neat details in the snippet below:
+
+* **Asking the Verifier to show its work**: We pass a plain `char log_buf[4096]` buffer and set `log_level = 2`. As the kernel Verifier inspects our two instructions, it writes a human-readable trace of its reasoning straight into our `log_buf`!
+* **Getting back a file descriptor (`prog_fd`)**: In Unix and Linux, almost every active kernel resource is handed back to user space as a small non-negative integer called a **file descriptor** (`0` is standard input, `1` is standard output, `3` might be an open file). When the Verifier approves our eBPF program, `sys_bpf()` returns a fresh file descriptor—say, `3`—representing our live, verified program sitting inside kernel memory! We can pass that `prog_fd` to another command (`BPF_PROG_TEST_RUN`) to execute our program inside Ring 0 and read back `R0`, then call ordinary `close(prog_fd)` when we are done.
+
+```{.c snippet="code/ch01/knock_bpf.c" region="prog-load-and-run" location="code/ch01/knock_bpf.c · main()" note="Submit our 16 bytes via BPF_PROG_LOAD and test-run them in Ring 0"}
 ```
 
-Run `make -C code/ch01 run`, and you will see those exact 16 bytes sitting in memory:
+Let’s compile and run it right now with `make -C code/ch01 run`:
 
 ```text
+=== Crafting eBPF Ch01: Knocking on sys_bpf() ===
+[1] ABI Sanity Check:
+    sizeof(struct bpf_insn) = 8 bytes (64-bit fixed slot)
+    sizeof(union bpf_attr)  = 168 bytes
+
+[2] Raw Bytecode (2 instructions, 16 bytes):
     insn[0]: b7 00 00 00 2a 00 00 00 
     insn[1]: 95 00 00 00 00 00 00 00 
+
+[3] Calling syscall(__NR_bpf, BPF_PROG_LOAD, ...)...
+    Result: rejected with errno = 1 (Operation not permitted)
+    -> Stopped at the gate! Unprivileged eBPF is disabled (needs CAP_BPF).
+    -> Hint: run `sudo ./code/ch01/knock_bpf` to open the gate.
 ```
 
 ::: {.aside}
-**`unprivileged_bpf_disabled` values**  
-`0` allows unprivileged users to load limited eBPF programs; `1` disables unprivileged eBPF permanently until reboot; `2` (the modern default) disables it by default while letting root toggle it back to `0` via `sysctl`.
+**Why did we need `sudo`?**  
+Because eBPF runs inside Ring 0, modern Linux distributions restrict loading eBPF programs to privileged administrators by default (controlled by a kernel setting named `kernel.unprivileged_bpf_disabled = 2`). We will see the full security story behind that switch in Part II.
 :::
 
-As a regular user, modern Linux (`kernel.unprivileged_bpf_disabled = 2`) politely turns you away with `EPERM (Operation not permitted)`—which points straight to the kernel’s very first gatekeeper check. Run `sudo ./code/ch01/knock_bpf`, and the gate swings open: the Verifier prints its state-by-state proof, executes your 16 bytes in Ring 0, and hands `R0 = 42` right back to user space.
+Look at `[2] Raw Bytecode`: there is `b7` (move immediate), `2a 00 00 00` (`42` stored in little-endian byte order, least-significant byte first), and `95` (`exit`). Sixteen bytes, zero mystery!
+
+When we run as an ordinary user, the kernel’s front-door permission check politely returns `EPERM (Operation not permitted)`. Now run `sudo ./code/ch01/knock_bpf` so the gatekeeper lets us through, and look at what the kernel prints back:
+
+```text
+    Success! Kernel verified our bytecode and returned prog_fd = 3
+
+--- Kernel Verifier Log (log_level=2) ---
+0: R1=ctx() R10=fp0
+0: (b7) r0 = 42                       ; R0_w=42
+1: (95) exit
+processed 2 insns (limit 1000000) max_states_per_insn 0 total_states 0 peak_states 0 mark_read 0
+-----------------------------------------
+
+[4] Executed inside Linux Kernel! Return value (R0) = 42
+```
+
+Read those four lines inside the Verifier log slowly—you are reading the live thoughts of `kernel/bpf/verifier.c`!
+
+1. Before instruction `0`, the Verifier notes which registers already hold valid values (`R1=ctx()`, an input context pointer, and `R10=fp0`, the stack frame pointer—we will meet both in Chapter 3). Every other register, including `R0`, is currently uninitialized!
+2. At instruction `0: (b7) r0 = 42`, the Verifier simulates the move and updates its mental sticky note for `R0`: **`R0_w=42`** (“register `R0` now definitely holds the constant `42`”).
+3. At instruction `1: (95) exit`, the Verifier checks that `R0` holds a valid return number (it does: `42`!) and approves the program after checking `2` instructions out of its `1,000,000`-instruction safety budget.
+4. Finally, `BPF_PROG_TEST_RUN` executes our compiled code inside the Linux kernel and hands `42` back to our terminal.
 
 ::: {.kernel-mirror}
 [Kernel Mirror · `kernel/bpf/syscall.c` → `kernel/bpf/verifier.c`]{.kernel-mirror-title}
 
-When `knock_bpf.c` invokes `syscall(__NR_bpf, ...)`, the CPU traps into `SYSCALL_DEFINE3(bpf, ...)` in `kernel/bpf/syscall.c`. `__sys_bpf()` first checks `capable(CAP_BPF)` against `sysctl_unprivileged_bpf_disabled` (the exact line producing `EPERM` for unprivileged runs), dispatches to `bpf_prog_load()`, copies our 16 bytes into kernel memory, and hands them to `bpf_check()` in `kernel/bpf/verifier.c`.
+If you open the Linux kernel source tree, you can trace what just happened in three hops:
+
+1. `syscall(__NR_bpf, ...)` lands in `SYSCALL_DEFINE3(bpf, ...)` inside `kernel/bpf/syscall.c`, which calls `__sys_bpf()`.
+2. `__sys_bpf()` checks caller permissions (returning `-EPERM` when run without privilege) and dispatches `BPF_PROG_LOAD` to `bpf_prog_load()`.
+3. `bpf_prog_load()` copies our 16 bytes into kernel memory and invokes `bpf_check()` in `kernel/bpf/verifier.c`—the function that printed the four-line log above.
 :::
 
-No 3,000-line framework, no mystery macros—in sixty lines of C, we just shook hands with Linux’s in-kernel virtual machine.
-
----
-
-## 1.4 The Second Journey: Crafting `minibpf` & Dissecting `kernel/bpf/`
-
-Understanding the user-space side of the syscall border is only half the story. Reading `kernel/bpf/verifier.c` cold fails for most engineers because five orthogonal subsystems are tangled inside the same 500-line functions:
-
-1. Control-flow graph (CFG) validation and subprogram stack frames;
-2. Scalar abstract arithmetic (`tnum` bitwise math plus 64/32-bit signed/unsigned interval sync);
-3. Pointer provenance, byte-granular stack spill tracking, and linear reference/lock lifetimes;
-4. State-space pruning via backward register liveness and precision backtracking;
-5. Speculative-execution hardening and post-verification instruction rewriting.
-
-Trying to absorb all five simultaneously overflows any human call stack. So in **Part III (Chapters 14–30)**, we untangle them by building our own clean, modular, `gdb`-friendly eBPF subsystem from scratch in user-space C called **`minibpf`**:
-
-* First, a bytecode interpreter with computed-goto dispatch (mirroring `kernel/bpf/core.c`).
-* Then, layer by layer, a real static Verifier: CFG checks, standalone `tnum` arithmetic (`kernel/bpf/tnum.c`), multi-width interval domains, branch refinement, stack/pointer memory safety, reference and spinlock tracking, liveness-guided state pruning, and post-verification instruction patching (`kernel/bpf/verifier.c`).
-* Next, hash/array maps and modern shared address spaces (`hashtab.c`, `arena.c`).
-* In Chapter 26, a genuine **400-line x86-64 JIT compiler** that emits native machine code into an executable page and calls it directly as a C function pointer (`arch/x86/net/bpf_jit_comp.c`).
-* Finally (Chapters 27–30), we return to the bleeding edge of Linux: BPF trampolines, `kfuncs`, `struct_ops`, `sched_ext`, and a roadmap of open research problems.
-
-Once you have written a 150-line `mbpf_tnum_add()` and `mbpf_regsafe()` with your own hands, opening Linux’s `tnum.c` and `verifier.c` feels uncannily like reading code you wrote yourself last Tuesday.
+No black-box frameworks, no magic headers—in sixty lines of plain C, you just spoke directly to Linux’s in-kernel virtual machine.
 
 ---
 
 ::: {.challenges-box}
 ## Challenges
 
-1. **Open the gate**: Build and run `code/ch01/knock_bpf.c` (`make -C code/ch01 run`). If you have `sudo` access, run `sudo ./code/ch01/knock_bpf` and read every line of the `log_level = 2` verifier output. Compare the initial register dump (`R1=ctx() R10=fp0`) with the state after instruction 0 (`R0_w=42`). What does `R0_w=42` tell you, and what state-tracking flag in `kernel/bpf/verifier.c` (`print_liveness()`) produces that `_w` suffix?
-2. **Provoke the Verifier**: Delete the first instruction (`insn[0]`) from `knock_bpf.c` so the program consists solely of `BPF_JMP | BPF_EXIT` (exiting without initializing `R0`). Run it with `sudo`. What exact rejection message does the Verifier emit, and why must the kernel forbid returning an uninitialized register?
-3. **Header archaeology**: Open `/usr/include/linux/bpf.h` on your machine and search for `enum bpf_cmd` and `enum bpf_prog_type`. How many syscall commands and program types does your kernel define? Pick three `bpf_prog_type` entries that have nothing to do with network packets and guess what subsystem each one plugs into.
+1. **Read the live log**: Build and run `code/ch01/knock_bpf.c` (`make -C code/ch01 run`), then run `sudo ./code/ch01/knock_bpf`. Look closely at `R0_w=42` on line 2 of the Verifier log versus `R1=ctx()` on line 1. Notice that `R0` gained a `_w` suffix right after instruction `0` wrote to it. What do you think `_w` stands for?
+2. **Provoke your first Verifier rejection**: In `code/ch01/knock_bpf.c`, comment out the first instruction (`r0 = 42`) so `prog[]` contains only a single `BPF_JMP | BPF_EXIT` instruction. Recompile and run with `sudo`. What exact error message does the Verifier print into `log_buf`? Why would letting an eBPF program return an uninitialized register `R0` to user space be a security leak? *(Hint: what might still be sitting inside a CPU register inside Ring 0?)*
+3. **Spot two’s-complement bytes**: Change `.imm = 42` in `knock_bpf.c` to `.imm = -1`, recompile, and run `make -C code/ch01 run` (no `sudo` needed to inspect the hex dump). How do the last four bytes of `insn[0]` change? Then run with `sudo`—what unsigned 32-bit return value does `BPF_PROG_TEST_RUN` print?
 :::
 
 ::: {.design-note}
@@ -208,47 +232,46 @@ Once you have written a 150-line `mbpf_tnum_add()` and `mbpf_regsafe()` with you
 
 ## What’s in a Name?
 
-Almost every newcomer to eBPF eventually stops and asks the same slightly absurd question:
+Almost everyone who learns eBPF eventually pauses to ask a slightly comical question:
 
 ::: {.pull-quote}
-Why is a general-purpose in-kernel virtual machine that schedules CPU threads (`sched_ext`), enforces filesystem security (`LSM`), and walks NVMe B+ trees (`XRP`) still called the **Extended Berkeley Packet Filter**?
+Why is a general-purpose in-kernel virtual machine that can monitor filesystems, enforce security policies, and even schedule CPU threads still called the **Extended Berkeley Packet Filter**?
 :::
 
-It feels like touring an orbital rocket factory whose front gate still reads *“Joe’s Bicycle Repair (Extended).”* Yet tracing that name back thirty years reveals one of the greatest Trojan-horse stories in operating systems history.
+It sounds like touring a spacecraft factory whose sign out front still says *“Joe’s Bicycle Shop (Extended).”* Yet following that name backward thirty years uncovers one of the best Trojan-horse stories in operating systems history.
 
-### 1993: A tiny register machine to save packet copies
+### 1993: Filtering packets without copying them
 
-In USENIX Winter 1993, Steven McCanne and Van Jacobson of Lawrence Berkeley Laboratory published *“The BSD Packet Filter: A New Architecture for User-level Packet Capture.”* When administrators ran `tcpdump`, copying every network frame from kernel space to user space just to discard 99% of irrelevant packets burned massive bandwidth.
+In 1993, Steven McCanne and Van Jacobson at Lawrence Berkeley Laboratory published a USENIX paper titled *“The BSD Packet Filter: A New Architecture for User-level Packet Capture.”* They were solving a practical bottleneck for tools like `tcpdump`. When an administrator wanted to watch only HTTP traffic on port 80, copying *every* incoming network packet from the kernel into user space just so `tcpdump` could throw away 99% of them wasted huge amounts of memory bandwidth.
 
-Their solution was elegant: let user space upload a small bytecode filter to run in-kernel. Crucially, while contemporary packet filters used stack-based virtual machines, McCanne and Jacobson observed that stack pushes and pops fought modern RISC pipelines. They designed a minimalist two-register machine (accumulator `A` and index `X`) whose control-flow graph had to be a **directed acyclic graph (DAG)**—forward jumps only. With no backward edges, every filter was guaranteed to terminate in bounded steps. That was **cBPF (Classic BPF)**.
+Their fix was simple and brilliant: let `tcpdump` upload a tiny bytecode program into the kernel so the kernel could test each packet right where it arrived and only copy the matches. Even better, to guarantee a user’s filter could never hang the OS in an infinite loop, they required every jump instruction to jump **forward, never backward**. With no backward jumps, loops were impossible, so every program was guaranteed to finish in at most $N$ steps. That tiny two-register machine became known as **Classic BPF (cBPF)**.
 
 ::: {.inline-aside}
-**Aside · cBPF is still alive inside Linux today**: Whenever you run `tcpdump` or launch a container with `seccomp-bpf` syscall filtering, user space still hands the kernel 1993-vintage cBPF instructions! Linux translates them on the fly into internal eBPF bytecode inside `net/core/filter.c:bpf_convert_filter()` before handing them to the JIT.
+**Aside · 1993 cBPF still lives inside your kernel**: Whenever you run `tcpdump` today, or whenever Chrome/Docker sandboxes a process’s system calls using `seccomp-bpf`, user space still hands Linux old-school 1993 cBPF bytecode! Inside `net/core/filter.c`, Linux quietly translates those classic instructions into modern eBPF bytecode on the fly.
 :::
 
-### 1995: The golden age of extensible operating systems
+### 1995: The academic dream of extensible kernels
 
-Right around the same time, SOSP 1995 hosted one of the most celebrated moments in OS research—three landmark projects tackling the exact same question: *how do we let applications safely and efficiently extend an operating system kernel?*
+Around the exact same year, academic operating-systems researchers were chasing a much grander dream: *could applications safely load arbitrary custom extensions into an OS kernel?* At the famous SOSP 1995 conference, pioneering research OSes tried different answers—most notably **SPIN** (Bershad et al., SOSP ’95), which required writing kernel extensions in a memory-safe programming language (**Modula-3**) so the language compiler itself prevented bad pointer accesses.
 
-1. **SPIN** (Bershad et al., SOSP ’95): Write kernel extensions in **Modula-3**, relying on a trusted compiler and language-level type safety to isolate extensions inside the kernel’s address space.
-2. **Exokernel** (Engler et al., SOSP ’95): Strip the kernel down to secure hardware multiplexing and push abstractions into user-space library operating systems.
-3. **VINO** (Seltzer et al., SOSP ’96): Contain untrusted C++ kernel extensions via Software Fault Isolation (SFI) and in-kernel transactions.
+For the next twenty years, textbooks concluded that those academic projects had failed in practice. Mainstream industry ran on Linux and Windows—massive kernels written in C—and nobody wanted to rewrite an entire operating system or force systems programmers to learn Modula-3.
 
-For the next two decades, textbooks quietly filed all three under “brilliant academic ideas that lost to monolithic C kernels.” Nobody wanted to rewrite Linux or learn Modula-3 just to customize a scheduler.
+### 2014: The Trojan horse enters Linux
 
-### 2014: The Trojan horse rolls through the gates
+Fast-forward to 2014 (Linux 3.15–3.18). Kernel engineer Alexei Starovoitov and colleagues wanted a much more capable, near-native-speed programmable engine inside Linux for software-defined networking and tracing. Had anyone marched onto the Linux Kernel Mailing List proposing *“Let’s bolt an academic general-purpose extension VM onto Linux!”*, veteran kernel maintainers would have rejected it on sight.
 
-Fast-forward to Linux 3.15–3.18. Alexei Starovoitov and collaborators needed a faster, more expressive programmable engine for networking and tracing. Had anyone emailed the Linux Kernel Mailing List saying, *“Hey Linus, let’s revive SOSP ’95 and bolt a generic safe-extension runtime onto Linux!”*, the proposal would have been incinerated before lunch.
+Presented instead as an *internal upgrade* to the trusted, twenty-year-old BPF packet filter—widening its 2 thirty-two-bit registers into 11 sixty-four-bit registers modeled on modern CPUs, adding shared key-value data tables (**Maps**), and adding an in-kernel static **Verifier**—the patches landed cleanly. Years later, everyone looked up and realized the humble “packet filter” had quietly brought the 1995 extensible-OS dream to hundreds of millions of production Linux machines. Today, “eBPF” isn’t even treated as an acronym anymore; it is simply the proper name of the technology.
 
-Framed instead as an *“internal modernization of the twenty-year-old BPF packet filter”*—expanding 2 thirty-two-bit registers into 11 sixty-four-bit hardware-aligned registers, adding persistent Maps, and verifying safety statically at load time—the patches sailed straight into mainline. By the time the wider world noticed, the humble “packet filter” had quietly realized SPIN and VINO’s thirty-year dream inside monolithic Linux.
+### A modern research debate: Bytecode verifier vs. safe language?
 
-### 2025+ Research Tension: Is the pendulum swinging back toward SPIN?
+Here is why that history matters if you are interested in research today. Notice the fundamental architectural split between **SPIN (1995)** and **eBPF (2014)**:
 
-The twist is that the debate is entering Round Two. eBPF won in 2014 because verifying **bytecode inside the kernel** avoided trusting any external compiler. Yet as modern extensions like `sched_ext` and `bpf_arena` demand loops, custom data structures, and complex ownership invariants, stripping away high-level language types at compile time forces `verifier.c` to reconstruct safety invariants painfully from low-level registers:
+* **SPIN trusted a compiler**: You wrote extensions in a safe high-level language, and the kernel trusted that the compiler enforced memory safety.
+* **eBPF trusts an in-kernel bytecode checker**: Linux refuses to trust *any* user-space compiler. Anyone could craft malicious raw bytes (just like we hand-crafted bytes in `knock_bpf.c`!), so the kernel checks the low-level bytecode itself inside `verifier.c`.
 
-* Valid programs routinely fail verification after benign LLVM optimizations (driving superoptimization work like *K2* and *Merlin*).
-* The 25,000-line handwritten C verifier has itself become a prized attack surface (driving formal verification efforts like *PREVAIL* and *Agni*).
-* More boldly, recent systems research such as **Rex** (exploring Safe-Rust kernel extensions) asks a pointed question: *Now that Linux already embraces Rust infrastructure, why keep reinventing a borrow checker inside a low-level bytecode verifier? Would a SPIN-style trusted safe-language compiler plus lightweight runtime guards beat eBPF on expressiveness, performance, and trusted-codebase complexity?*
+Refusing to trust external compilers kept Linux safe from buggy or compromised toolchains—but it came at a steep price. When Clang compiles a clean C program down to low-level bytecode, much of the high-level structure disappears, forcing `verifier.c` (now ~25,000 lines of complex C) to work extraordinarily hard to reconstruct a proof that every pointer is safe.
 
-From a single quirky acronym, we have already arrived at one of the hottest research fault lines in modern systems and PL. Next, let’s climb to 30,000 feet and draw the full map of this territory.
+As developers push eBPF into ever more ambitious roles like full CPU scheduling, systems researchers have reopened the 1995 debate! Recent research projects such as **Rex** (exploring kernel extensions written in safe **Rust**, now that Linux officially supports Rust in the kernel) ask a provocative question: *Instead of maintaining an ever-more-complex bytecode verifier inside Ring 0, should future kernel extensions go back to SPIN’s idea and rely on Rust’s compile-time borrow checker plus tiny runtime guards?*
+
+There is no settled winner yet—which makes right now a thrilling time to learn how this machine works from the ground up. Next, let’s zoom out and draw a clean map of every stop an eBPF program visits on its journey from source code to CPU silicon.
 :::

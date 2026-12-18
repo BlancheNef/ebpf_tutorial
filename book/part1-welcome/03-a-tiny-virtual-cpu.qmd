@@ -1,0 +1,325 @@
+---
+title: "3. A Tiny Virtual CPU"
+subtitle: "Part I · Welcome"
+---
+
+::: {.epigraph}
+“Simplicity is prerequisite for reliability.”
+
+[— Edsger W. Dijkstra]{.epigraph-author}
+:::
+
+Back in Chapter 1, when we asked the Linux kernel Verifier to inspect our 16-byte program, the very first line it printed was a cryptic little status report:
+
+```text
+0: R1=ctx() R10=fp0
+```
+
+At the time, we waved politely and walked past it. We saw `R0` hold our return value `42`, caught a glimpse of `R1` and `R10`, and left the rest of the machine behind the curtain.
+
+Now it is time to meet the machine properly—and we are going to take our time doing it. We will **not** touch hexadecimal opcode bits or binary instruction layouts in this chapter (that is Chapter 4’s job). Before learning how instructions are encoded, you deserve a clear, comfortable mental picture of **the virtual CPU that executes them**: its 11 registers, its fixed 512-byte stack, and the simple etiquette rules that govern every function call.
+
+By the time you reach the end of this chapter, `0: R1=ctx() R10=fp0`—and half of every Verifier log you will ever meet—will read like plain English.
+
+---
+
+## 3.1 A Virtual CPU Is Just a C `struct`
+
+The phrase *“in-kernel virtual machine”* sounds intimidating, conjuring up heavy software like VirtualBox or QEMU simulating entire motherboards, hard drives, and BIOS chips.
+
+eBPF’s virtual machine is nothing like that. It has no virtual disk, no virtual screen, and no boot sequence. Strip away the mystique, and **a virtual CPU is just a tiny C `struct` holding two arrays**:
+
+1. **Eleven 64-bit integer slots** called **registers** (`R0` through `R10`), used as ultra-fast scratchpads for numbers and memory pointers.
+2. **One 512-byte array** called **the stack**, used for local variables that do not fit in registers.
+
+Let’s write that down in real, compilable C right now (`code/ch03/toy_cpu.c`), using the exact register-count constant `MAX_BPF_REG` (`11`) from Linux’s `/usr/include/linux/bpf.h`:
+
+```{.c snippet="code/ch03/toy_cpu.c" region="cpu-struct" location="code/ch03/toy_cpu.c" note="The entire data state of an eBPF virtual CPU: 88 bytes of registers + 512 bytes of stack"}
+```
+
+Do the arithmetic: `11 × 8` bytes of registers (`88` bytes) plus `512` bytes of stack comes to **600 bytes total**. That is smaller than a single network packet!
+
+Yet every single eBPF program in Linux—from a two-line packet counter to a production CPU scheduler—lives inside those 11 registers and 512 bytes of stack space. Figure 3.1 lays out the entire machine at a glance.
+
+::: {.book-figure}
+![](../assets/ebpf-virtual-cpu.svg)
+
+[Figure 3.1 — Anatomy of the eBPF virtual CPU: 11 registers grouped into four roles, the downward-growing 512-byte stack anchored at `R10`, and 32-bit subregisters (`w0`–`w9`).]{.figure-caption}
+:::
+
+---
+
+## 3.2 Four Jobs for Eleven Registers
+
+Trying to memorize eleven numbered registers (`R0`, `R1`, `R2`, …) as a flat list is a chore. Fortunately, they are not eleven random slots—they are divided cleanly into **four distinct jobs**. Learn the four jobs, and you know all eleven registers for life.
+
+### 3.2.1 `R0`: The Return Slot
+
+Register **`R0`** has one clear responsibility: **holding return values**.
+
+* **When your eBPF program finishes** (`exit`), whatever integer sits inside `R0` becomes your program’s final verdict to the kernel (for example, “pass this packet,” “drop this packet,” or `42` in Chapter 1). If your program tries to `exit` before putting a valid number into `R0`, the Verifier immediately rejects it.
+* **Whenever your eBPF program calls a kernel helper function** (like `bpf_map_lookup_elem()`), the helper places its return value straight into `R0` before handing control back to you.
+
+Because every helper call overwrites `R0` with a brand-new return value, never leave anything precious parked in `R0` across a function call!
+
+### 3.2.2 `R1`–`R5`: The Argument Desk (Caller-Saved)
+
+Registers **`R1` through `R5`** are the machine’s **front-desk argument registers**.
+
+First, look at what happens **the instant your program starts**—before instruction `0` even runs. Whenever an event triggers your eBPF program, Linux hands your program **one single input argument**: a memory pointer to a **Context** structure describing the event (for a network program, metadata about the arriving packet; for a syscall probe, the syscall’s arguments). Where does Linux put that first argument? Inside **`R1`**, while leaving `R2`–`R5` empty!
+
+```{.c snippet="code/ch03/toy_cpu.c" region="cpu-reset" location="code/ch03/toy_cpu.c · cpu_init_for_entry()" note="At program entry, only R1 (context pointer) and R10 (stack top) are initialized"}
+```
+
+::: {.aside}
+**Why 5 arguments max?**  
+Have you ever wondered why no classic eBPF helper function in the entire Linux kernel takes 6 or 7 parameters? Because helper arguments must fit inside `R1` through `R5`! When a helper needs more inputs, it takes a pointer to a struct instead.
+:::
+
+That solves the first half of Chapter 1’s mystery line `0: R1=ctx() R10=fp0`! At instruction `0`, `R1` holds `ctx()`, and trying to read `R2`, `R3`, `R4`, or `R5` before writing to them is an instant Verifier error.
+
+Second, look at what happens **when your program calls a kernel helper function**. Just as the kernel passed your initial input in `R1`, your program passes up to **five arguments** to any helper function by placing Arg 1 in `R1`, Arg 2 in `R2`, Arg 3 in `R3`, Arg 4 in `R4`, and Arg 5 in `R5`, then executing a `call` instruction.
+
+Now comes a crucial rule that trips up almost every beginner who writes raw bytecode: **`R1` through `R5` are *caller-saved* (scratch) registers.**
+
+What does “caller-saved” actually mean in plain English? Think of `R1`–`R5` as a shared whiteboard on the front desk. When you call a kernel helper function into the room:
+
+1. The helper reads your arguments off the `R1`–`R5` whiteboard.
+2. While working, **the helper is completely free to erase `R1`–`R5` and scribble its own temporary math all over them!**
+3. The helper writes its answer into `R0` and leaves—without restoring whatever used to be on the whiteboard.
+
+```{.c snippet="code/ch03/toy_cpu.c" region="helper-call-abi" location="code/ch03/toy_cpu.c · simulate_helper_add()" note="Every helper call overwrites R0 with its result and clobbers R1..R5"}
+```
+
+Inside the real Linux kernel, the Verifier enforces this rule strictly: the moment a `call` instruction finishes, the Verifier erases its safety labels on `R1` through `R5` and marks all five registers **unreadable** until you write fresh values into them.
+
+### 3.2.3 `R6`–`R9`: The Safe Lockers (Callee-Saved)
+
+Wait a second. Suppose your program starts with its event context pointer in `R1`, calls `bpf_map_lookup_elem()` (which clobbers `R1`–`R5`!), and *then* wants to read a field from that original event context. If `R1` just got wiped out by the helper call, how do you keep your context pointer alive?
+
+You lock it inside **`R6` through `R9`** before making the call!
+
+::: {.aside}
+**Why disassemblies always start with `r6 = r1`**  
+Next time you inspect almost any compiled eBPF program in the wild, look at its very first instruction. Nine times out of ten, instruction `0` is `r6 = r1`—stashing the `R1` context pointer into a safe locker before calling helpers!
+:::
+
+Registers `R6`, `R7`, `R8`, and `R9` are **callee-saved**. By strict contract, every kernel helper function promises that when it returns to you, `R6` through `R9` will contain the **exact same 64-bit values** they held before the `call`. (If the helper’s own compiled C code wants to use the underlying CPU registers temporarily, *the callee* must save them first and restore them before returning—hence *callee-saved*.)
+
+### 3.2.4 `R10`: The Read-Only Frame Pointer (`fp0`)
+
+Finally, meet **`R10`**, which solves the second half of `0: R1=ctx() R10=fp0` (`fp` stands for **frame pointer**, at offset `0`).
+
+When your program begins, `R10` points to the **top ceiling** of your private 512-byte stack. Unlike `R0`–`R9`, **`R10` is strictly read-only**:
+
+* You can *read* `R10` in memory-access instructions to reach local variables on the stack (such as “read 8 bytes at address `R10 - 8`”).
+* You can **never** modify `R10` itself. Writing an instruction like `r10 = 0` or `r10 -= 8` is rejected unconditionally by the Verifier.
+
+Why forbid moving `R10`? On physical CPUs like x86-64, assembly code constantly moves a stack-pointer register (`%rsp`) up and down with `push` and `pop` instructions. eBPF deliberately threw `push` and `pop` out the window! Because `R10` is bolted in place for the entire duration of a function, `R10 - 8` *always* refers to the exact same 8 bytes of stack memory—making it vastly simpler for the Verifier to track what is stored in every stack slot.
+
+---
+
+## 3.3 The 512-Byte Downward Stack
+
+Look closely at the right half of Figure 3.1. If you have never worked closely with assembly stacks before, two questions immediately jump out: *Why are all the stack offsets negative (`fp - 8`, `fp - 16`, …, `fp - 512`)?* And *why do we only get 512 bytes?*
+
+### 3.3.1 Why offsets from `R10` are negative
+
+Look back at how `cpu_init_for_entry()` initialized `R10`:
+
+```c
+cpu->regs[BPF_REG_10] = (uint64_t)(uintptr_t)(cpu->stack + 512);
+```
+
+In C, valid byte indices of `uint8_t stack[512]` run from `stack[0]` (lowest address, the floor) up to `stack[511]` (highest address). `stack + 512` (`R10`, or `fp + 0`) points **one byte past the ceiling** of our array!
+
+Now watch what happens when we store an 8-byte `uint64_t` at address **`R10 - 8`** (`fp - 8`):
+
+* `R10 - 8` points to `&stack[504]`.
+* Writing 8 bytes starting at `&stack[504]` fills `stack[504]` through `stack[511]`—fitting snugly right beneath the ceiling!
+* Our next 8-byte variable goes at `R10 - 16` (`stack[496..503]`), and so on, all the way down to the floor at `R10 - 512` (`stack[0..7]`).
+
+Had we tried to write at `R10 + 0`, we would have written into `stack[512..519]`—clean outside our array! That is why **every valid stack offset in eBPF is negative**, spanning `fp - 1` down to `fp - 512`. Any positive offset, or anything below `fp - 512`, is rejected at load time.
+
+### 3.3.2 Why only 512 bytes?
+
+In an ordinary Linux user-space program, each thread gets an **8 megabyte** (`8,388,608`-byte) stack. If your user function declares `char buffer[65536];`, the CPU triggers a harmless page fault and the OS quietly hands your process more physical RAM pages.
+
+Inside the **Linux Kernel (Ring 0)**, life is much tighter:
+
+* Each kernel thread on x86-64 typically gets a fixed **16 kilobyte** (`16,384`-byte) stack in total—and kernel stacks **cannot grow dynamically via page faults** (because your code might be running inside a hardware interrupt handler where sleeping or faulting is fatal!).
+* Worse, by the time your eBPF hook fires, the kernel may *already* be twenty C function calls deep—say, inside a system call → virtual filesystem → `ext4` → block layer → NVMe storage driver → network interrupt → **your eBPF program** → **a kernel helper function**!
+
+If an eBPF program could casually allocate 8 KB on the stack, it would smash straight through the bottom of the kernel’s 16 KB stack and corrupt neighboring kernel memory. Locking eBPF’s stack limit (`MAX_BPF_STACK` in `include/linux/filter.h`) at **512 bytes** guarantees your sandbox fits comfortably inside even the deepest kernel call chain.
+
+*(What if your eBPF program genuinely needs a 4 KB scratch buffer to inspect a long file path? Don’t worry—in Part II we will learn the standard eBPF pattern: keeping large scratch buffers inside a Map instead of on the stack!)*
+
+---
+
+## 3.4 Putting the Virtual CPU in Motion
+
+Before we look at how real hardware runs these registers, let’s watch all four register zones work together in `code/ch03/toy_cpu.c`—and meet one small bonus feature along the way: **32-bit subregisters (`w0`–`w9`)**.
+
+### 3.4.1 Watching `R6` and `R10 - 8` survive a helper call
+
+In `main()`, we create a fake packet context (`packet_len = 128`), initialize our `tiny_bpf_cpu`, and run four steps mimicking a real eBPF program:
+
+```{.c snippet="code/ch03/toy_cpu.c" region="stack-and-call-demo" location="code/ch03/toy_cpu.c · main()" note="Save R1 in R6, write to stack at R10 - 8, call a helper, and recover ctx from R6"}
+```
+
+### 3.4.2 64-bit registers (`R0`–`R9`) vs. 32-bit subregisters (`w0`–`w9`)
+
+Even though every register is 64 bits wide (`uint64_t`), C code is full of 32-bit `int` and `uint32_t` variables. Just as x86-64 lets you refer to the lower 32 bits of 64-bit `%rax` as `%eax`, eBPF assembly lets instructions operate solely on the lower 32 bits of `R0`–`R9`, written **`w0` through `w9`** (shown in the bottom strip of Figure 3.1).
+
+There is one golden rule to remember whenever an instruction writes to a 32-bit subregister `wN`: **writing to `wN` automatically clears the upper 32 bits of `RN` to zero** (called *zero-extension*):
+
+```{.c snippet="code/ch03/toy_cpu.c" region="subreg-zero-ext" location="code/ch03/toy_cpu.c · write_wreg()" note="Any 32-bit subregister write zeroes bits 63..32 of the 64-bit register"}
+```
+
+Run `make -C code/ch03 run` (no `sudo` required), and watch every piece verify itself in your terminal:
+
+```text
+=== Crafting eBPF Ch03: Inside the Tiny Virtual CPU ===
+
+[1] UAPI Register Count: MAX_BPF_REG = 11 (R0 through R10)
+
+[2] Entry State (compare with Ch01 Verifier log `0: R1=ctx() R10=fp0`):
+    R1  (ctx pointer)   = 0x00007ffe626040d8 (&pkt)
+    R10 (frame pointer) = 0x00007ffe62604338 (&stack[512], top of 512B stack)
+
+[3] After Helper Call (`r6 = r1`, stack write at `r10 - 8`, `call`):
+    R0  (return value)       = 1152 (1000 + 24 + 128)
+    R1  (caller-saved, dead) = 0xdeadbeefdeadbeef (clobbered by helper!)
+    R6  (callee-saved, safe) = 0x00007ffe626040d8 (still points to &pkt!)
+    Stack bytes [504..511]   = e8 03 00 00 00 00 00 00 (1000 = 0x03e8 in little-endian)
+
+[4] 32-Bit Subregister Write (`w3 = 0x55667788` on `0xffffffff11223344`):
+    R3  (upper 32b zeroed)   = 0x0000000055667788
+```
+
+---
+
+## 3.5 Why Exactly Eleven Registers? The Hardware Twin Trick
+
+Now we are ready for the punchline of this entire chapter.
+
+Why did eBPF’s designers pick **eleven** registers (`R0`–`R10`), **five** argument registers (`R1`–`R5`), **four** callee-saved registers (`R6`–`R9`), and that exact **32-bit zero-extension** rule? Those numbers sound curiously specific—until you lay them next to the physical **x86-64 CPU hardware** and the standard **Linux C function calling convention** (System V AMD64 ABI):
+
+| eBPF Register | Virtual Role | x86-64 Hardware Twin | Standard Linux x86-64 C Role |
+| :--- | :--- | :--- | :--- |
+| **`R0`** | Exit & helper return | `%rax` | C function return value! |
+| **`R1`** | Context & Helper Arg 1 | `%rdi` | C function Argument 1! |
+| **`R2`** | Helper Arg 2 | `%rsi` | C function Argument 2! |
+| **`R3`** | Helper Arg 3 | `%rdx` | C function Argument 3! |
+| **`R4`** | Helper Arg 4 | `%rcx` | C function Argument 4! |
+| **`R5`** | Helper Arg 5 | `%r8` | C function Argument 5! |
+| **`R6`–`R9`** | Callee-saved lockers | `%rbx`, `%r13`–`%r15` | C callee-saved registers! |
+| **`R10`** | Read-only stack top | `%rbp` | C stack frame pointer! |
+
+Pause and look at that table for ten seconds. **It is an exact one-for-one match!**
+
+Think about what happens at runtime after the kernel’s x86-64 JIT compiler translates your eBPF program into native machine code:
+
+* When your eBPF program places two arguments into virtual `R1` and `R2`, in native machine code those values are **already sitting inside hardware `%rdi` and `%rsi`**—the exact CPU registers that every compiled C function inside the Linux kernel expects its first two arguments in!
+* Calling a kernel C helper function (`call bpf_map_lookup_elem`) requires **zero register shuffling**—just a single 5-byte native x86-64 `call` instruction!
+* When that kernel C function finishes `return ptr;`, GCC/Clang puts `ptr` in `%rax`—which **is already virtual `R0`**!
+* Even the 32-bit `w3` zeroing upper bits rule comes straight from x86-64 hardware, where writing 32-bit `%edx` automatically zeroes the upper 32 bits of 64-bit `%rdx` in silicon!
+
+::: {.aside}
+**What happened to x86-64 `%r9`–`%r12`?**  
+An x86-64 CPU has 16 registers total. `%rsp` is the real hardware stack pointer; 11 registers map to `R0`–`R10`; and the kernel JIT reserves `%r9`, `%r10`, `%r11`, and `%r12` as internal scratch registers (skipping `%r12` for BPF pointers because x86 encoding quirks force an extra byte whenever `%r12` addresses memory!).
+:::
+
+eBPF is not an abstract fantasy machine divorced from silicon. It is **a thinly disguised intersection of modern 64-bit CPUs** (x86-64, ARM64, RISC-V), tailored so an in-kernel JIT can turn it into native instructions with almost zero effort.
+
+::: {.kernel-mirror}
+[Kernel Mirror · `include/uapi/linux/bpf.h` & `arch/x86/net/bpf_jit_comp.c`]{.kernel-mirror-title}
+
+You can verify every line of Table 3.5 directly inside the Linux kernel tree:
+
+* `include/uapi/linux/bpf.h` defines `enum { BPF_REG_0 = 0, ..., BPF_REG_10, __MAX_BPF_REG };` (and `include/linux/filter.h` aliases `BPF_REG_FP` to `BPF_REG_10` and sets `#define MAX_BPF_STACK 512`).
+* `arch/x86/net/bpf_jit_comp.c` defines `static const int reg2hex[]`, mapping `BPF_REG_0` through `BPF_REG_FP` straight to hardware register encodings `RAX`, `RDI`, `RSI`, `RDX`, `RCX`, `R8`, `RBX`, `R13`, `R14`, `R15`, and `RBP`.
+:::
+
+---
+
+::: {.challenges-box}
+## Challenges
+
+1. **Forget the safe locker**: In `code/ch03/toy_cpu.c`, modify Step D so that instead of recovering `saved_ctx` from `cpu.regs[BPF_REG_6]`, it tries to cast `cpu.regs[BPF_REG_1]` back into `const struct fake_packet_ctx *` *after* `simulate_helper_add(&cpu)` has run. Compile and run `make -C code/ch03 run`. What happens in User Space—and what catastrophe did the Verifier’s “`R1`–`R5` become unreadable after `call`” rule just save the Linux kernel from?
+2. **Walk the stack boundaries**: Look at `uint8_t stack[512]` in `toy_cpu.c`.
+   * If an eBPF instruction writes an 8-byte `uint64_t` at **`R10 - 512`**, which exact array indices (`stack[?..?]`) are modified? Is that legal?
+   * What if an instruction tries to write an 8-byte `uint64_t` at **`R10 - 4`**? Which indices would that touch, and why must the Verifier reject `*(u64 *)(r10 - 4)` even though `R10 - 4` itself points inside `stack[508]`?
+3. **16-bit writes vs. 32-bit subregisters**: Modify `toy_cpu.c` to store a 2-byte `uint16_t` (`0xabcd`) onto the stack at `*(uint16_t *)(uintptr_t)(cpu.regs[BPF_REG_10] - 2)` and print `stack[510]` and `stack[511]`. Unlike 32-bit subregister ALU operations (`w0`–`w9`), does writing 2 bytes to the stack clear neighboring stack bytes `stack[504..509]`?
+:::
+
+::: {.design-note}
+[Design & Research Note]{.design-note-kicker}
+
+## Register Machines vs. Stack Machines
+
+If you have ever peeked inside the bytecode of **Java (JVM)**, **Python (CPython)**, or **WebAssembly (Wasm)**, you might have noticed something striking: none of them look like eBPF!
+
+Almost all of the world’s most famous portable virtual machines are **stack machines**, whereas eBPF (alongside **Lua 5+** and Android’s **Dalvik VM**) is a **register machine**. Why did eBPF break away from the JVM and WebAssembly crowd?
+
+### Two ways to compute `(a + b) * c`
+
+In a **stack machine** (like JVM or WebAssembly), arithmetic instructions do not name source or destination registers. Instead, instructions push inputs onto an implicit evaluation stack and pop them back off:
+
+```text
+// Stack VM (6 instructions, tiny 1-2 byte opcodes):
+local.get $a      // push a
+local.get $b      // push b
+i64.add           // pop a & b, push (a + b)
+local.get $c      // push c
+i64.mul           // pop (a + b) & c, push result
+return
+```
+
+In a **register machine** (like eBPF, assuming `a`, `b`, `c` arrive in `R1`, `R2`, `R3`), each instruction explicitly names which registers to read and update:
+
+```text
+// Register VM (4 instructions, wider 8-byte opcodes):
+r0 = r1           // copy a into R0
+r0 += r2          // R0 = a + b
+r0 *= r3          // R0 = (a + b) * c
+exit
+```
+
+Notice the classic trade-off (famously measured in Shi et al.’s *“Virtual Machine Showdown: Stack Versus Registers,”* ACM TACO 2008, and Ierusalimschy et al.’s *“The Implementation of Lua 5.0”*):
+
+* **Stack bytecode is more compact**: Because `i64.add` always pops the top two stack items, it needs zero bits to encode register numbers—a single byte suffices! That matters when shipping WebAssembly binaries over browser networks. However, evaluating expressions takes many extra `push`/`pop` instructions.
+* **Register bytecode executes fewer instructions**: Each instruction is wider (8 bytes in eBPF, because it must encode destination register, source register, offset, and immediate constant), but it does real work directly on named registers without shuffling an operand stack.
+
+### Why Ring 0 needed a register VM
+
+For Linux eBPF, compactness over the internet was irrelevant—bytecode only travels across a local `sys_bpf()` call! What mattered inside an OS kernel was **how complex the in-kernel JIT compiler had to be**.
+
+Think about what a WebAssembly or JVM JIT compiler must do to produce fast x86-64 machine code from stack bytecode. Because real CPUs do arithmetic in hardware registers, the JIT has to analyze the stack pushes and pops, build an internal dataflow graph, and run a **register-allocation algorithm** to assign temporary values to `%rax`, `%rdi`, `%rbx`, and friends. A good optimizing JIT easily runs to **hundreds of thousands of lines of complex C++**—far too huge and bug-prone to put inside Ring 0’s Trusted Computing Base!
+
+By choosing an 11-register virtual CPU modeled directly on real 64-bit hardware, eBPF pulled off a brilliant division of labor:
+
+* **Clang does the heavy register allocation in User Space** (where bugs cannot compromise the kernel).
+* **The kernel’s x86-64 JIT (`arch/x86/net/bpf_jit_comp.c`) needs zero register allocation at all**—it simply maps `R0`–`R10` straight onto their hardware twins in a fast linear sweep of roughly 3,000 lines of C!
+
+::: {.inline-aside}
+**Aside · What about 32-bit ARM or x86-32 CPUs?** Because every eBPF register is 64 bits wide, 32-bit CPUs only have 32-bit hardware registers—so 32-bit kernel JITs have to pair two hardware registers (or spill to the stack) to emulate one 64-bit eBPF register. On 64-bit servers (x86-64, ARM64, RISC-V 64), every eBPF register fits natively in a single hardware register.
+:::
+
+### The hidden research catch: Register pressure and stack spills
+
+Every engineering shortcut leaves a seam, and eBPF’s 11-register layout created a fascinating one that shows up frequently in modern research.
+
+Look back at Figure 3.1: across any helper function call, **only four registers (`R6`, `R7`, `R8`, `R9`) survive intact**!
+
+In a tiny 10-line packet filter, four safe lockers are plenty. But modern eBPF systems—like Cilium’s container router or a `sched_ext` CPU scheduler—maintain dozens of live pointers, counters, and bounds variables across multiple helper and `kfunc` calls. With only four callee-saved lockers, Clang runs out of registers (*register pressure*) and is forced to **spill** live registers onto the 512-byte stack (`*(u64 *)(r10 - 24) = r6`) and reload them later.
+
+Those spills hurt in two ways:
+
+1. **Extra memory instructions** slow down hot packet paths—one reason bytecode superoptimizers like **K2** (SIGCOMM ’21) and **Merlin** (ASPLOS ’24) gain real speedups by finding clever instruction schedules that avoid unnecessary stack traffic.
+2. **Harder static verification**: Whenever a register spills to `fp - 24`, `verifier.c` must copy and track all of its safety bounds inside that 8-byte stack slot too—inflating the number of distinct states the Verifier has to explore and sometimes hitting the 1,000,000-instruction verification cap!
+
+---
+
+Now that you know every register and byte of our 600-byte virtual CPU by name, a natural question comes next: *how does an 8-byte `struct bpf_insn` actually tell this CPU to add `R2` to `R0`, jump three lines ahead, or store a value at `R10 - 8`?* In **Chapter 4 (*Inside a 64-Bit Instruction*)**, we crack open those 64 bits one byte at a time.
+:::

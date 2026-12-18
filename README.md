@@ -3,11 +3,14 @@
 > **From Raw Bytecode to Linux Kernel Internals and Research Frontiers**  
 > *A hands-on, build-it-from-scratch technical book inspired by Robert Nystrom’s [Crafting Interpreters](https://craftinginterpreters.com/).*
 
-Instead of hiding Linux eBPF behind high-level boilerplate, *Crafting eBPF* demystifies the subsystem from bare metal to the bleeding edge of kernel internals and systems/PL research:
+Linux eBPF sits where operating systems, compilers, static program analysis, and computer architecture collide. Rather than hiding that machinery behind high-level boilerplate—or cramming five unfamiliar subsystems into a single chapter—*Crafting eBPF* takes an unhurried, one-concept-per-chapter climb across **six progressive stages**:
 
-1. **Part I — Welcome (Ch 1–3)**: Map the full lifecycle from restricted C across `sys_bpf()` down to JIT trampolines, and master the 11-register eBPF machine and 64-bit ISA encoding.
-2. **Part II — Speaking Raw eBPF (Ch 4–13)**: Hand-assemble `struct bpf_insn` arrays in C, call `syscall(__NR_bpf, ...)` without `libbpf`, argue directly with the Verifier, `mmap` lock-free ring buffers, and build a 300-line custom ELF/BTF/CO-RE loader.
-3. **Part III — Crafting `minibpf` & Dissecting `kernel/bpf/` (Ch 14–30)**: Build a modular user-space eBPF engine in clean C (interpreter, CFG analyzer, `tnum` tristate domain, 64/32-bit intervals, abstract-interpreting Verifier with liveness pruning, maps, and an x86-64 JIT) **mirrored side-by-side against Linux 6.x `kernel/bpf/`**, closing each chapter with a **Design & Research Note** tied to OSDI, SOSP, SIGCOMM, ASPLOS, PLDI, and CAV papers.
+1. **Part I — Welcome & the Machine Model**: Survey the end-to-end map, then slow right down to master the 11-register virtual CPU, the 512-byte stack, 64-bit opcode bitfields, and a hand-written disassembler.
+2. **Part II — Speaking Raw eBPF to Ring 0**: Talk directly to `syscall(__NR_bpf, ...)` without `libbpf` or Clang, build kernel prerequisites (`anon_inode` FDs, IRQ contexts, Per-CPU storage, RCU) from plain C first principles, wire up maps and lock-free ring buffers, and hook live events.
+3. **Part III — Compilers, ELF, BTF, and CO-RE**: Re-introduce `clang -target bpf` cleanly—learning ELF anatomy from scratch before writing our own minimal C ELF loader, BTF reader, and CO-RE field relocator.
+4. **Part IV — Crafting `minibpf`: Concrete VM & Storage**: Build the concrete execution engine of our user-space C subsystem **`minibpf`** (`bpf_prog`, ALU64/ALU32 interpreter, call frames, and Array/Hash maps) mirrored against `kernel/bpf/core.c` and `hashtab.c`.
+5. **Part V — Crafting the Verifier: Static Analysis Step by Step**: Conquer `kernel/bpf/verifier.c` gently, starting from an **Abstract Interpretation 101** toy analyzer and adding one layer per chapter (`tnum`, intervals, reduced products, branch refinement, pointer provenance, stack spills, locks/references, liveness pruning, and Spectre hardening).
+6. **Part VI — Native JIT & Programmable Kernel Frontiers**: Learn raw x86-64 machine code from scratch, write a multi-pass x86-64 JIT for `minibpf`, and dissect BPF trampolines, `bpf_arena`, `kfuncs`, `struct_ops`, `sched_ext`, and open OSDI/SOSP/SIGCOMM/ASPLOS/PLDI/CAV research frontiers.
 
 ---
 
@@ -16,16 +19,16 @@ Instead of hiding Linux eBPF behind high-level boilerplate, *Crafting eBPF* demy
 ```text
 ebpf_learning/
 ├── _quarto.yml                        # Quarto book configuration
-├── index.qmd                          # Preface & complete 30-chapter roadmap
+├── index.qmd                          # Preface & full living chapter roadmap
 ├── book/
 │   ├── assets/                        # Bespoke portrait vector SVG diagrams
-│   ├── part1-welcome/                 # Part I: Welcome (Ch 1–3 .qmd chapters)
-│   ├── part2-raw-ebpf/                # Part II: Speaking Raw eBPF (Ch 4–13)
-│   ├── part3-minibpf-and-kernel/      # Part III: minibpf & kernel/bpf/ (Ch 14–30)
-│   └── appendix/                      # Appendices I & II
+│   ├── part1-welcome/                 # Part I: Welcome & the Machine Model
+│   ├── part2-raw-ebpf/                # Part II: Speaking Raw eBPF to Ring 0
+│   └── part3-minibpf-and-kernel/      # Parts III–VI: Loaders, minibpf, Verifier & JIT
 ├── code/
-│   ├── ch01/                          # Ch 1: 16-byte raw sys_bpf() probe
-│   └── ch02/                          # Ch 2: Live /sys/kernel/btf/vmlinux explorer
+│   ├── ch01/                          # Ch 1: 16-byte raw sys_bpf() probe (knock_bpf.c)
+│   ├── ch02/                          # Ch 2: Live kernel territory surveyor (survey_territory.c)
+│   └── ch03/                          # Ch 3: Virtual CPU register & 512B stack model (toy_cpu.c)
 ├── filters/
 │   └── snippet.lua                    # Build-time source-synced C snippet extractor
 └── theme/                             # Bundled Libertine / Biolinum / JetBrains Mono & SCSS
@@ -38,6 +41,7 @@ Compile and run the zero-dependency C companion programs:
 ```bash
 make -C code/ch01 run
 make -C code/ch02 run
+make -C code/ch03 run
 ```
 
 Render the Quarto HTML book into `_book/`:

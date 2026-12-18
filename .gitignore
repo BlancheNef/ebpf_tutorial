@@ -1,5 +1,6 @@
 code/ch01/knock_bpf
-code/ch02/peek_vmlinux_btf
+code/ch02/survey_territory
+code/ch03/toy_cpu
 *.o
 _book/
 .quarto/

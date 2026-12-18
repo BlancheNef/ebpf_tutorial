@@ -9,203 +9,242 @@ subtitle: "Part I · Welcome"
 [— J. R. R. Tolkien]{.epigraph-author}
 :::
 
-Almost everyone who opens `kernel/bpf/` for the first time gets lost within thirty minutes. The directory holds more than sixty `.c` files and well over 200,000 lines of code—before you even count the other half of the subsystem scattered across `net/core/filter.c`, `kernel/trace/bpf_trace.c`, `kernel/sched/ext.c`, and `arch/x86/net/bpf_jit_comp.c`.
+Almost everyone who opens the Linux kernel’s `kernel/bpf/` directory for the first time gets lost within half an hour. Inside sit more than sixty `.c` files totaling over 200,000 lines of code—and another hundred thousand lines of eBPF machinery live over in the networking, tracing, scheduling, and CPU-architecture directories.
 
-Jump blindly into line 18,400 of `verifier.c` without a map, and you will quickly lose track of whether the code in front of you is resolving a user-space relocation placeholder, narrowing an abstract scalar range, or rewriting instructions *after* verification for the JIT.
+If you drop into the middle of `verifier.c` without a map, everything blurs together. You cannot tell whether the function on your screen is filling in a placeholder left behind by a compiler, checking whether a pointer might be `NULL`, or translating virtual registers into x86-64 hardware instructions.
 
-Before we dissect a single opcode bit, let’s climb to the ridge, trace **the complete lifecycle of an eBPF program from source text to native silicon**, and pin every stop directly to its Linux kernel source file.
+So before we study a single opcode bit in Chapter 3, let’s climb up to a quiet ridge and sketch **the whole life of an eBPF program from start to finish**. You do not need to memorize any of the filenames or details in this chapter—think of this purely as pinning a map to the wall so that, in every chapter that follows, you always know *where we are standing*.
 
 ---
 
-## 2.1 The Seven Stops Across the Syscall Border
+## 2.1 Following One Tiny Program Across Seven Stops
 
-A traditional compiler climbs one continuous mountain: from source text up through scanning, parsing, static analysis, and intermediate representations (IR), then back down through code generation into execution.
+When you compile and run an ordinary C program (`gcc hello.c -o hello && ./hello`), everything happens on one side of the operating system: your compiler runs in User Space, and your finished program runs in User Space too.
 
 ::: {.aside}
-**Two peaks, one border**  
-A normal compiler runs every pass inside one user-space process. eBPF splits the compiler cleanly in two: the frontend emits bytecode in Ring 3, while static verification, lowering, and JIT compilation live inside Ring 0 behind `sys_bpf()`.
+**A compiler split across two worlds**  
+An ordinary compiler does all its work in User Space (Ring 3). eBPF splits compilation in half: a user-space compiler produces portable bytecode, while safety verification and final native machine-code generation happen inside the Kernel (Ring 0) behind `sys_bpf()`.
 :::
 
-eBPF’s geography is more dramatic: **two separate zones divided by the privilege boundary between User Space (Ring 3) and Kernel Space (Ring 0)**. The sole bridge across that canyon is the `bpf()` system call we knocked on in Chapter 1.
+An eBPF program lives a more adventurous life. It is born in **User Space (Ring 3)**, crosses the `bpf()` system-call border into **Kernel Space (Ring 0)**, passes a strict safety inspection, turns into native CPU instructions, and waits for live hardware or kernel events to wake it up.
+
+To make every stop concrete, imagine we want to run one tiny, five-line task inside the kernel—**counting how many network packets arrive**:
+
+```c
+/* Conceptual goal: add 1 to a shared counter on every packet */
+uint64_t *count = lookup_map_entry(&packet_counter, 0);
+if (count != NULL) {
+    *count += 1;
+}
+return PASS_PACKET;
+```
+
+Figure 2.1 traces how those five lines travel from a text file in User Space all the way down to native CPU execution inside Ring 0.
 
 ::: {.book-figure}
 ![](../assets/ebpf-territory-map.svg)
 
-[Figure 2.1 — From restricted C to native kernel execution: the seven stages of an eBPF program and their exact coordinates in the Linux source tree.]{.figure-caption}
+[Figure 2.1 — The seven stops in the life of an eBPF program, from user-space C source across `sys_bpf()` into native kernel execution.]{.figure-caption}
 :::
 
-Let’s walk down this trail stop by stop and see what data changes hands at each camp.
+Let’s walk through our five-line packet counter stop by stop.
 
-### 2.1.1 Frontend Compilation
+### 2.1.1 Stop 1: Frontend Compilation
 
-In everyday production use, an eBPF program starts as **restricted C** (or Rust via `aya`). “Restricted” simply means your code will run inside sensitive kernel contexts where crashing or sleeping arbitrarily is forbidden: no `glibc`, no unbounded pointer arithmetic, and no unprovable infinite loops.
+In day-to-day engineering, people usually write eBPF programs in **restricted C** (or Rust) and compile them with Clang using a special target flag: `clang -O2 -g -target bpf -c counter.c -o counter.o`.
 
-Running `clang -O2 -g -target bpf -c prog.c -o prog.o` invokes LLVM’s BPF backend to emit a standard **ELF object file** (`.o`). That file is not yet ready for the kernel—it is a kit of four unfinished parts:
+Why “restricted” C? Because our packet counter is going to run right inside the kernel’s network path. Inside that sensitive environment, calling standard C library routines like `malloc()`, `printf()`, or `sleep()` is impossible, and unbounded pointer tricks are forbidden. You write plain C structs, `if` statements, bounded loops, and calls to kernel-approved helper routines.
 
-1. **Program sections** (e.g., `kprobe/do_sys_openat2` or `xdp`): arrays of 8-byte `struct bpf_insn` instructions.
-2. **Map definitions** (`.maps`): declarative descriptions of hash tables, arrays, or ring buffers the program needs.
-3. **`.BTF` (BPF Type Format)**: a compact binary graph of every C struct, typedef, and function signature referenced by the program.
-4. **`.BTF.ext` and ELF relocations**: symbolic placeholders for facts unknown at compile time—what runtime file descriptor a map will receive, or what exact byte offset `pid` occupies inside the target kernel’s `struct task_struct`.
+Clang translates our five lines into an array of 8-byte eBPF instructions (just like the two 8-byte instructions we crafted by hand in Chapter 1) and saves them in a standard **`.o` object file** (a binary format called **ELF**, which we will unpack from scratch in Part III).
 
-### 2.1.2 Loader & CO-RE Relocation
+Crucially, this `.o` file is still **an unfinished kit with blanks in it**:
 
-Next comes the user-space loader (`libbpf`, `cilium/ebpf`, or the minimalist C loader we will build from scratch in **Chapters 10–12**). Before ever calling `BPF_PROG_LOAD`, the loader performs three crucial jobs:
+* It contains our eBPF instructions, plus a description of the `packet_counter` data table it needs.
+* However, at compile time on your laptop, Clang has *no idea* where `packet_counter` will eventually live in kernel RAM when the program is loaded next week! So Clang leaves a blank placeholder in the instruction stream.
+* Clang also tucks in a compact type dictionary called **BTF (BPF Type Format)** recording the exact names and layouts of the C structs our program uses.
 
-1. **Create maps first**: Read `.maps` and call `bpf(BPF_MAP_CREATE)` for each map, collecting ordinary integer file descriptors (say, `map_fd = 4`).
-2. **Patch pseudo map references (`BPF_PSEUDO_MAP_FD`)**: Locate every 16-byte `LD_IMM64` instruction referencing a map, tag its `src_reg` as `BPF_PSEUDO_MAP_FD`, and stuff `4` into its `imm` field.
-3. **Apply CO-RE relocations**: Because Linux deliberately refuses to freeze internal kernel struct layouts, the loader reads the running kernel’s self-describing type graph at **`/sys/kernel/btf/vmlinux`**, matches fields by name against the `.o` file’s `.BTF`, and patches struct-member load offsets to match the live kernel.
+### 2.1.2 Stop 2: User-Space Loader & Portable Offsets
 
-What emerges is a self-contained, flat array of `struct bpf_insn` instructions ready to cross the border.
+Before the kernel ever sees our instructions, a **user-space loader program** (such as the widely used `libbpf` library, or the minimalist C loader we will write ourselves in Part III) opens `counter.o` and finishes preparing the kit:
 
-### 2.1.3 Crossing the Syscall Border
+1. **Create shared data tables first**: The loader sees that `counter.o` needs `packet_counter`. It calls `sys_bpf()` to ask the kernel to allocate that table—called an eBPF **Map**—in kernel memory, receiving an ordinary integer file descriptor back (say, `map_fd = 3`).
+2. **Fill in the blanks**: The loader finds the blank instruction referring to `packet_counter` and writes `3` into it so the kernel will know which Map we mean.
+3. **Adjust struct offsets for the running kernel (CO-RE)**: Different versions of the Linux kernel regularly rearrange fields inside internal kernel C structs. If a program reads a kernel struct field that sat at byte offset `24` last year, that same field might sit at byte offset `32` on today’s machine! To avoid recompiling on every server, the loader consults the running kernel’s own built-in BTF type dictionary (`/sys/kernel/btf/vmlinux`) and updates `24` to `32` automatically—a mechanism famously called **CO-RE (*Compile Once – Run Everywhere*)**.
 
-The loader packs a `union bpf_attr` and invokes `syscall(__NR_bpf, BPF_PROG_LOAD, &attr, sizeof(attr))`. Execution traps into **`kernel/bpf/syscall.c`**, the customs checkpoint of the eBPF subsystem:
+Now all the blanks are filled. We have a flat, self-contained array of 8-byte eBPF instructions ready to cross into Ring 0.
 
-* **Capability gate**: `__sys_bpf()` verifies `CAP_BPF` (plus `CAP_PERFMON` for tracing or `CAP_NET_ADMIN` for networking).
-* **Kernel allocation & TOCTOU defense**: `bpf_prog_load()` allocates **`struct bpf_prog`** and **`struct bpf_prog_aux`** via `bpf_prog_alloc()` (`kernel/bpf/core.c`), then uses `copy_from_user()` to copy the bytecode into kernel memory so a malicious user thread cannot mutate instructions mid-verification.
-* **Handoff to verification**: `bpf_prog_load()` calls `bpf_check()`, sending the program up to the summit.
+### 2.1.3 Stop 3: Crossing the Syscall Border
 
-### 2.1.4 The Verifier: Static Proof & Lowering
+Next, the loader invokes `syscall(__NR_bpf, BPF_PROG_LOAD, ...)`—the exact system-call doorway we knocked on in Chapter 1. Execution crosses into **`kernel/bpf/syscall.c`**, which acts as the border checkpoint:
 
-Welcome to **`kernel/bpf/verifier.c`**—the centerpiece of this book and the favorite target of systems and PL researchers alike.
+* **Permission check**: The kernel verifies that the caller holds administrative privilege (`CAP_BPF`) to load kernel extensions.
+* **Safe copy into kernel RAM**: Using `copy_from_user()`, the kernel copies our instruction array into a freshly allocated kernel structure (**`struct bpf_prog`**). Copying immediately is essential for security: if the kernel inspected instructions while they still sat in user-space memory, a second thread in the user program could maliciously swap a safe instruction for a dangerous one right after the check finished!
+* **Handoff**: `bpf_prog_load()` hands the private kernel copy to `bpf_check()`—the front door of the Verifier.
 
-Why can’t the kernel simply jump straight to the bytecode? Because Ring 0 has no hardware MMU boundary separating an eBPF program from the rest of Linux. One stray store instruction compromises the entire operating system. Therefore, `bpf_check()` must prove memory safety, type safety, and termination **statically at load time** across every reachable execution path, in four internal acts:
+### 2.1.4 Stop 4: The Verifier
 
-1. **Structural & CFG check** (`check_subprogs`, `check_cfg`): Verify jump targets lie in bounds, partition BPF-to-BPF subprograms, and enforce the 512-byte combined stack limit.
-2. **Path-sensitive abstract interpretation** (`do_check`): Maintain an abstract VM snapshot (`struct bpf_verifier_state`) along every explored path. Each register `R0`–`R10` carries a rich **`struct bpf_reg_state`**:
-   * *Pointers* track provenance (`PTR_TO_CTX`, `PTR_TO_STACK`, `PTR_TO_MAP_VALUE | PTR_MAYBE_NULL`), offsets, and verified bounds.
-   * *Scalars* simultaneously track bitwise certainty via **tristate numbers (`struct tnum` in `kernel/bpf/tnum.c`)** and **64-bit / 32-bit signed and unsigned intervals** (`smin`/`smax`/`umin`/`umax`).
-   * Conditional branches (`if (r1 < 64)`) split exploration, refining bounds on both arms. To prevent exponential blowup ($2^{100}$ paths), `is_state_visited()` prunes states subsumed by previously verified states using backward register liveness and precision tracking.
-   * All acquired kernel references, spinlocks, and RCU read locks must be released before `BPF_EXIT`.
-3. **Speculative execution hardening** (`sanitize_ptr_alu`): Even when a bounds check is architecturally sound, CPU branch predictors can speculatively execute out-of-bounds loads (Spectre v1). The Verifier injects branchless pointer arithmetic masks to clamp speculative offsets safely.
-4. **Post-verification instruction rewriting** (`convert_ctx_accesses`, `do_misc_fixups`): Surprise—the Verifier is also a compiler lowering pass! After proving safety, it rewrites virtual context accesses (e.g., `__sk_buff->len`) into real kernel struct loads, resolves `BPF_PSEUDO_MAP_FD` into raw kernel `struct bpf_map *` pointers, and even inlines hot map lookups directly into bytecode.
+Welcome to **`kernel/bpf/verifier.c`**, the intellectual heart of the entire eBPF subsystem.
 
-### 2.1.5 Execution Path A: The Interpreter
+Remember why this step is non-negotiable: inside Ring 0, there is no hardware memory-protection wall between our packet counter and the rest of Linux. Before allowing our program anywhere near a CPU, the Verifier walks through our bytecode **without running it on real data**, proving safety across every possible branch in three main steps:
 
-After verification and lowering, one execution path is the software interpreter `___bpf_prog_run()` in **`kernel/bpf/core.c`**.
+1. **Checking jumps and loops**: It traces the program’s control flow to guarantee no jump lands outside the instruction array, stack usage never exceeds eBPF’s fixed 512-byte limit, and any loop is guaranteed to finish within a bounded budget.
+2. **Proving every pointer and range safe**: Look back at our five-line example:
+   ```c
+   uint64_t *count = lookup_map_entry(&packet_counter, 0);
+   if (count != NULL) {
+       *count += 1;
+   }
+   ```
+   As the Verifier steps through the bytecode, it keeps a detailed safety scorecard for every virtual register. Right after `lookup_map_entry()`, it labels the returned register as *“either a valid pointer to an 8-byte Map entry, OR `NULL`.”*
+   * What if we had been careless, skipped `if (count != NULL)`, and written `*count += 1` right away? The Verifier would see that `count` *might* be `NULL`, reject our program at load time, and tell us why—preventing a kernel crash before it could ever happen!
+   * Because we *did* check `if (count != NULL)`, along the non-null branch the Verifier upgrades its label on `count` to *“definitely a valid pointer to 8 readable/writable bytes,”* confirms `*count += 1` touches exactly 8 bytes, and marks the memory access safe.
+3. **Final instruction touch-ups (Lowering)**: Surprising as it sounds, the Verifier also acts as a finishing compiler pass! Once it has proved the whole program safe, it rewrites our temporary `map_fd = 3` placeholder directly into the real 64-bit kernel memory address of `packet_counter` so lookups at runtime are lightning fast.
+
+### 2.1.5 Stop 5A: The Bytecode Interpreter
+
+Once the Verifier approves and polishes our bytecode, how does the kernel actually execute those virtual instructions?
 
 ::: {.aside}
-**Why your kernel probably disables the interpreter**  
-After Spectre v2 (branch target injection), researchers showed that the interpreter’s 256-entry indirect jump table made an ideal universal speculative gadget. Modern Linux distributions almost universally enable `CONFIG_BPF_JIT_ALWAYS_ON=y`, forcing every verified program through the native JIT.
+**Why JIT is almost always on**  
+Modern Linux kernels enable `CONFIG_BPF_JIT_ALWAYS_ON=y` by default for both speed and CPU security hardening—so on almost every x86-64 and ARM64 machine today, verified programs go straight through the Native JIT (Path 5B).
 :::
 
-It uses GCC/Clang’s computed-goto extension (`&&ALU64_ADD_X`) to dispatch opcodes through a flat jump table in under a thousand lines of C. We will build our own clean version of this exact loop in **Chapter 15**.
+Path 5A is a compact software **Interpreter** (`___bpf_prog_run()` inside **`kernel/bpf/core.c`**)—a tight C loop that reads one 8-byte eBPF instruction at a time and simulates virtual registers in an array. While production kernels rarely use it when a native JIT is available, its clean ~900-line C implementation is the official reference definition of what every eBPF instruction does, and we will build our own version of it in Part IV.
 
-### 2.1.6 Execution Path B: The Native JIT Compiler
+### 2.1.6 Stop 5B: The Native JIT Compiler
 
-Today, 99.9% of production eBPF runs through architecture-specific JIT backends—on x86-64, `bpf_int_jit_compile()` in **`arch/x86/net/bpf_jit_comp.c`**.
+Path 5B—taken by virtually all production traffic today—is the **Just-in-Time (JIT) compiler** (on x86-64 machines, `bpf_int_jit_compile()` in **`arch/x86/net/bpf_jit_comp.c`**).
 
-Here is the eBPF ISA’s cleverest engineering trick: its 11 virtual registers (`R0`–`R10`) and calling convention were designed from day one to mirror x86-64 and ARM64 hardware registers:
+Here we meet one of eBPF’s smartest design choices. Unlike Java or Python bytecode—which uses an abstract operand stack that looks nothing like real CPU hardware—eBPF’s 11 virtual 64-bit registers (`R0` through `R10`) were modeled **one-for-one on real 64-bit CPU registers** (`%rax`, `%rdi`, `%rsi`, and friends on x86-64).
 
-* `R0` maps straight to `%rax` (return value);
-* `R1`–`R5` map straight to `%rdi`, `%rsi`, `%rdx`, `%rcx`, `%r8` (the exact first five System V AMD64 argument registers—making kernel helper calls nearly zero-overhead!);
-* `R10` maps to `%rbp` (read-only frame pointer).
+Because every virtual register maps directly to a dedicated hardware CPU register, the kernel’s JIT compiler can translate each 8-byte eBPF instruction into one or two native x86-64 machine instructions in microseconds. By the time Stop 5B finishes, our packet counter *is* native machine code, running at essentially the same speed as compiled kernel C.
 
-With no graph-coloring register allocator needed, the JIT runs a few fast linear passes to shrink jump displacements, emits native machine code into shared read-only executable huge pages (`bpf_prog_pack`), and produces code virtually indistinguishable in speed from hand-written kernel C.
+### 2.1.7 Stop 6: Hooks & BPF Trampolines
 
-### 2.1.7 Hooks & BPF Trampolines
-
-Once translated into native instructions, the program sits quietly in executable memory until a live kernel event wakes it up (typically bound through `bpf_link_create` in `kernel/bpf/syscall.c`):
+Even after JIT compilation, a newly loaded eBPF program does not just start running in a loop like `main()`. It is **event-driven**: it sits quietly in executable kernel memory until you attach it to a **Hook**—a specific trigger point inside Linux:
 
 ::: {.aside}
-**Why `fentry` beats `kprobe` by 10×**  
-Traditional `kprobe` traps via an `int3` software breakpoint. Modern `fentry` uses a 5-byte `nop` slot reserved at every kernel function prologue, patching it live into a direct `call` to a JIT-generated BPF trampoline in just a dozen CPU cycles.
+**Why modern `fentry` probes are so fast**  
+Older `kprobe` hooks trigger a CPU software-breakpoint trap (`int3`) on every hit. Modern `fentry` hooks patch a reserved 5-byte `nop` slot at the start of a kernel function into a direct `call` to a tiny generated bridge (*a BPF trampoline*), costing only around a dozen CPU cycles.
 :::
 
-* **Dynamic tracing (`kprobe`, `tracepoint`, `fentry`/`fexit`)**: For `fentry` and `fexit`, **`kernel/bpf/trampoline.c`** generates a custom native machine-code stub on the fly (a *BPF trampoline*) that bridges the target kernel C function’s calling convention straight into BPF’s `R1` context pointer.
-* **Networking and security hooks (XDP, TC, Socket, LSM)**: Embedded directly inside NIC driver NAPI poll loops, packet schedulers, and Linux Security Module checkpoints.
-* **Subsystem virtual tables (`struct_ops`)**: Subsystems such as pluggable TCP congestion control (`net/ipv4/bpf_tcp_ca.c`) and the **`sched_ext`** CPU scheduler (`kernel/sched/ext.c`) let eBPF programs populate entire C structs of kernel function pointers (`struct sched_ext_ops`).
+* **Network hooks (such as XDP and Socket Filters)**: Fire each time a network card receives a packet—where our five-line packet counter would live!
+* **Function and trace hooks (`kprobe`, `tracepoint`, `fentry`)**: Fire whenever the kernel enters or exits a specific function (like `do_sys_openat2` when a process opens a file).
+* **Security and subsystem hooks (`LSM`, `struct_ops`)**: Fire when the kernel checks permissions or makes a subsystem decision—all the way up to asking an eBPF program which thread a CPU core should run next (`sched_ext`).
 
-### 2.1.8 Kernel Runtime & State
+### 2.1.8 Stop 7: Kernel Runtime & State
 
-Pure arithmetic inside an isolated function cannot observe or steer an operating system. While executing on a hook, a verified program exchanges state and invokes kernel capabilities through two runtime bridges (Stop 7 in Figure 2.1):
+Finally, look at the two-way arrow between Stop 6 and Stop 7 at the bottom of Figure 2.1. If an eBPF program starts fresh every time an event fires and exits microseconds later, how does our `packet_counter` remember its count from one packet to the next—and how does a monitoring dashboard in User Space read that count?
 
-1. **Controlled kernel calls**:
-   * **Classic Helpers** (`kernel/bpf/helpers.c`): Fixed, UAPI-numbered routines such as `bpf_map_lookup_elem()` or `bpf_get_current_pid_tgid()`, gated by strict per-program-type allowlists.
-   * **BTF-typed `kfuncs`**: Direct calls into native kernel C functions annotated with ownership and trust contracts (`KF_ACQUIRE`, `KF_RELEASE`, `KF_TRUSTED_ARGS`)—now the primary extension mechanism for modern subsystems like `sched_ext`.
-2. **Persistent and shared memory**:
-   * **Maps** (`kernel/bpf/arraymap.c`, `hashtab.c`, `ringbuf.c`): Concurrent in-kernel data structures that preserve state across event invocations and stream telemetry to user space via syscalls or zero-copy `mmap()`.
-   * **`bpf_arena`** (`kernel/bpf/arena.c`): Introduced in Linux 6.9+, a sparse virtual address space (up to 4 GB) shared with identical pointer values between user space and eBPF, unlocking custom pointer-based trees, skip lists, and graphs.
+Through two runtime bridges provided by the kernel:
+
+1. **Maps (`kernel/bpf/arraymap.c`, `hashtab.c`, `ringbuf.c`)**: Persistent, concurrent data structures—arrays, hash tables, and high-speed event ring buffers—that live inside kernel RAM. Both our running eBPF program (in Ring 0) and our dashboard program (in Ring 3, using `map_fd = 3`) can read and update the same Map concurrently! (Recent Linux 6.9+ kernels even add **`bpf_arena`**, a shared memory region where eBPF and user space can build custom linked lists and trees.)
+2. **Allowed Kernel Functions (Helpers & `kfuncs`)**: An eBPF program cannot jump to arbitrary addresses inside Linux. Instead, the kernel exposes a strict allowlist of safe routines—classic **Helpers** (like `bpf_map_lookup_elem`) and modern type-checked kernel functions (**`kfuncs`**)—that verified bytecode is permitted to call.
 
 ---
 
-## 2.2 Shortcuts and Alternate Routes
+## 2.2 Four Interesting Detours on the Map
 
-Not every tool or research system walks the standard highway from Clang to the kernel JIT. Four alternate routes across this map have sparked major systems and PL breakthroughs:
+Not every tool or research paper follows the exact seven-stop highway from Clang to a kernel hook. Keep an eye on four alternate routes across Figure 2.1:
 
-1. **Raw Bytecode Generation (Skipping Clang)**: The kernel’s `sys_bpf()` knows nothing about C or ELF—only `struct bpf_insn[]`. Tools like `systemd`, Go/Rust runtime filter generators, and our Chapters 4–9 programs parachute directly onto Stop 3.
-2. **Bytecode Superoptimization (*K2*, *Merlin*)**: LLVM optimizes for CPUs, not for `verifier.c`’s quirks. Research superoptimizers like **K2** (SIGCOMM ’21) and **Merlin** (ASPLOS ’24) insert a synthesis pass between Clang and `sys_bpf()`, using stochastic search and SMT equivalence checking to shrink verified bytecode and unlock 6%–20% speedups beyond `clang -O2`.
-3. **User-Space eBPF Runtimes (`ubpf`, `rbpf`, `bpftime`)**: Nothing ties the eBPF ISA to Ring 0. `ubpf` and `rbpf` (used as Solana’s smart-contract VM!) run eBPF purely in user space, while **`bpftime`** replaces slow kernel-trapping `uprobe`s with user-space binary rewriting and shared-memory eBPF JIT execution.
-4. **SmartNIC Hardware Offload**: Via `kernel/bpf/offload.c`, verified programs can be lowered all the way onto programmable NIC cores (e.g., Netronome NFP), processing packets in silicon before they ever cross PCIe.
+1. **Skipping Clang altogether (Raw Bytecode)**: Remember `knock_bpf.c` from Chapter 1? Stop 3 (`sys_bpf()`) does not care *who* created the 8-byte instructions. Firewalls, language runtimes, and all of our programs in **Part II** skip Stops 1 and 2 completely, assembling raw `struct bpf_insn` arrays directly in C so we can see every nut and bolt without compiler interference.
+2. **Polishing bytecode *after* Clang (Superoptimizers)**: General-purpose compilers like Clang optimize for CPUs, not for the quirks of Linux’s Verifier. Research systems such as **K2** (SIGCOMM ’21) and **Merlin** (ASPLOS ’24) add an extra optimization stop right before `sys_bpf()`: they search automatically for shorter, faster eBPF instruction sequences that compute the exact same answer *and* pass the Verifier, squeezing out 6%–20% extra speed beyond `clang -O2`.
+3. **Running eBPF in User Space (`ubpf`, `rbpf`, `bpftime`)**: Because eBPF is such a clean, fast, verifiable instruction set, people started reusing it *outside* the OS kernel! Projects like `ubpf` and `rbpf` run eBPF inside user applications (and even blockchain runtimes), while **`bpftime`** runs user-application tracing probes entirely in User Space via shared memory to avoid expensive kernel transitions.
+4. **Offloading to network-card silicon (SmartNICs)**: On specialized programmable network cards, Linux can forward a verified eBPF program past the host CPU altogether (`kernel/bpf/offload.c`), compiling it onto processors sitting right on the network card so junk packets are dropped before they even cross the PCIe bus!
 
 ---
 
 ## 2.3 Kernel Modules vs. eBPF vs. Safe Languages
 
-Why bother with a Verifier and a 512-byte stack when Linux has supported loadable kernel modules (`.ko`) for decades? Putting all three extensibility models side by side reveals the real trade-off space:
+Now that we see the whole pipeline, we can answer a natural architectural question: *how does eBPF compare against traditional Linux kernel modules (`.ko`) on one side, and safe programming languages (like the Modula-3 SPIN OS or modern Safe-Rust research like Rex) on the other?*
 
-| Dimension | Kernel Module (`.ko`) | Linux eBPF | Safe Language (*SPIN* / *Rex*) |
+| Question | Kernel Module (`.ko`) | Linux eBPF | Safe Language (*SPIN* / *Rex*) |
 | :--- | :--- | :--- | :--- |
-| **Safety mechanism** | None (trust the author) | **In-kernel static bytecode verifier** + minimal runtime guards | **Trusted safe compiler** (type/borrow checker) + light runtime |
-| **Failure blast radius** | Null deref or deadlock causes full Kernel Panic | Rejected at load time; watchdogs safely unload misbehaving hooks | Caught at compile time; runtime panics unwind locally |
-| **Kernel portability** | Poor (breaks across internal ABI changes) | **High (BTF + CO-RE compiles once, runs everywhere)** | Tied to compiler & kernel binding layer |
-| **Trusted Computing Base** | Every module author | In-kernel `verifier.c` + JIT (~45K LOC C) | External compiler (`rustc` + LLVM, millions of LOC) + bindings |
-| **Expressiveness** | Unrestricted kernel C | Bounded by what the Verifier can prove (growing via `bpf_arena`/`kfuncs`) | Full safe high-level language expressiveness |
+| **Who checks safety?** | Nobody (trust the developer) | **In-kernel bytecode Verifier** at load time | **Trusted language compiler** before loading |
+| **What if there is a bug?** | Bad pointer or loop can crash the whole OS | Unsafe code rejected at load time | Caught at compile time or contained by tiny runtime checks |
+| **Works across kernel versions?** | Poor (breaks when internal kernel structs change) | **Excellent (BTF + CO-RE adjusts offsets at load time)** | Needs recompilation or stable binding layer |
+| **What must we trust?** | Every module author | Kernel Verifier + JIT (~45,000 lines of C) | External language compiler (millions of lines) |
+
+That single table explains both why eBPF conquered production Linux (**no need to trust outside compilers, cannot panic the host, and one binary runs across kernel versions**) and where its biggest engineering headache lives (**everything depends on those ~45,000 lines of Verifier and JIT C code inside the kernel being bug-free**).
 
 ---
 
-## 2.4 Linux Kernel Source Map & Live BTF Explorer
+## 2.4 Kernel Source Compass & Surveying Your Machine
 
-Keep this table handy as your compass whenever you browse the Linux 6.x source tree:
+Bookmark this table for the rest of the book—you do not need to memorize it now, only know where to look whenever a future chapter opens a real Linux source file:
 
-| Subsystem | Kernel Source Path | Key Symbols & Role |
+| Map Landmark | Linux Source Path | What Lives Inside |
 | :--- | :--- | :--- |
-| **UAPI Contract** | `include/uapi/linux/bpf.h`<br/>`include/uapi/linux/btf.h` | `struct bpf_insn`, `union bpf_attr`, binary BTF layout |
-| **Syscall Gate** | `kernel/bpf/syscall.c` | `SYSCALL_DEFINE3(bpf)`, `bpf_prog_load()`, `map_create()`, `link_create()` |
-| **Core & Interpreter** | `include/linux/filter.h`<br/>`kernel/bpf/core.c` | `struct bpf_prog`, `bpf_prog_alloc()`, `___bpf_prog_run()` |
-| **Static Verifier** | `include/linux/bpf_verifier.h`<br/>`kernel/bpf/verifier.c`<br/>`kernel/bpf/tnum.c` | `bpf_check()`, `do_check()`, `struct bpf_reg_state`, `struct tnum`, `states_equal()` |
-| **Type System (BTF)** | `kernel/bpf/btf.c` | BTF parsing, CO-RE application, `kfuncs` signature checks |
-| **Maps & Arena** | `kernel/bpf/arraymap.c`<br/>`kernel/bpf/hashtab.c`<br/>`kernel/bpf/ringbuf.c`<br/>`kernel/bpf/arena.c` | Arrays, concurrent hash tables, lock-free ring buffers, 4 GB shared `bpf_arena` |
-| **x86-64 JIT & Trampoline** | `arch/x86/net/bpf_jit_comp.c`<br/>`kernel/bpf/trampoline.c` | `bpf_int_jit_compile()`, `arch_prepare_bpf_trampoline()` |
-| **Subsystem Hooks** | `net/core/filter.c`<br/>`kernel/trace/bpf_trace.c`<br/>`kernel/sched/ext.c` | XDP/socket helpers, kprobes/tracepoints, `sched_ext` scheduler |
+| **Instruction & Syscall ABI** | `include/uapi/linux/bpf.h`<br/>`include/uapi/linux/btf.h` | `struct bpf_insn`, `union bpf_attr`, and the BTF header format |
+| **Stop 3: Syscall Gate** | `kernel/bpf/syscall.c` | `SYSCALL_DEFINE3(bpf)`, `bpf_prog_load()`, `map_create()` |
+| **Stop 4: Static Verifier** | `kernel/bpf/verifier.c`<br/>`kernel/bpf/tnum.c` | `bpf_check()`, register tracking, range & bitwise proofs |
+| **Stop 2 & 4: Type Dictionary** | `kernel/bpf/btf.c` | Parsing `/sys/kernel/btf/vmlinux` and checking kernel types |
+| **Stop 5A: Interpreter** | `kernel/bpf/core.c` | `struct bpf_prog` allocation and `___bpf_prog_run()` |
+| **Stop 5B: x86-64 JIT** | `arch/x86/net/bpf_jit_comp.c` | `bpf_int_jit_compile()` native x86-64 code generator |
+| **Stop 6: Hooks & Trampolines** | `kernel/bpf/trampoline.c`<br/>`kernel/sched/ext.c` | Fast function-probe bridges and the `sched_ext` scheduler |
+| **Stop 7: Maps & Helpers** | `kernel/bpf/arraymap.c`<br/>`kernel/bpf/hashtab.c`<br/>`kernel/bpf/ringbuf.c` | Shared arrays, hash tables, and event ring buffers |
 
-### Hands-On: Reading Your Running Kernel’s Live Type Map
+### Hands-On: Surveying the Live Landmarks on Your Machine
+
+Let’s take a quick walk around your own running Linux system to prove that Stops 2, 3, 5, and 6 aren’t abstract textbook boxes—they are sitting live inside your kernel right this second!
+
+We wrote a small, plain-C explorer in `code/ch02/survey_territory.c` using nothing fancier than `fopen()`, `fread()`, and `fscanf()`—and it runs even **without `sudo`**.
 
 ::: {.aside}
 **The `0xeB9F` Easter Egg**  
-Open `/usr/include/linux/btf.h` line 8 and look at the magic number: `#define BTF_MAGIC 0xeB9F`. Squint slightly at the `9`—whoever designed BTF literally spelled **`eBPF`** in hexadecimal.
+Look at `#define BTF_MAGIC 0xeB9F` inside `/usr/include/linux/btf.h`. Squint slightly at the digit `9`—the designers of BTF playfully spelled **`eBPF`** in four hexadecimal digits!
 :::
 
-Here is something remarkable: you don’t even need a 200 MB kernel source tarball to inspect the exact memory layout of `bpf_prog`, `bpf_verifier_env`, `bpf_reg_state`, and `tnum` on your machine. Your running Linux kernel exposes its complete self-describing type graph at **`/sys/kernel/btf/vmlinux`**, readable even without `sudo`!
+First, let’s visit **Stop 2**’s landmark: `/sys/kernel/btf/vmlinux`, the built-in type dictionary your running kernel exposes so user-space loaders can look up kernel C structs by name. Every BTF file begins with a simple 24-byte header (`struct btf_header`) containing a 16-bit magic number (`0xeB9F`), followed by a binary type table and a flat table of null-terminated C strings. In twenty lines of plain C, we read that 24-byte header and search the string table for three of our map’s main kernel structs (`bpf_prog`, `bpf_map`, and `bpf_verifier_env`):
 
-Let’s write a tiny zero-dependency C explorer (`code/ch02/peek_vmlinux_btf.c`) that `mmap`s `/sys/kernel/btf/vmlinux`, validates `0xeB9F`, and walks all ~136,000 kernel type nodes.
-
-In BTF, every type record starts with a fixed 12-byte `struct btf_type`, followed immediately by a kind-specific variable payload (for example, `vlen` copies of `struct btf_member` for a C `struct`). First we compute that payload size:
-
-```{.c snippet="code/ch02/peek_vmlinux_btf.c" region="btf-payload-size" location="code/ch02/peek_vmlinux_btf.c" note="Compute variable-length payload bytes following struct btf_type"}
+```{.c snippet="code/ch02/survey_territory.c" region="check-btf-header" location="code/ch02/survey_territory.c · main()" note="Read the 24-byte BTF header and check the kernel's live string table"}
 ```
 
-With the step size in hand, a 35-line loop scans the entire live kernel type table and prints our five protagonists—even peeking inside `struct tnum` (which we will re-implement from scratch in Chapter 17!):
+*(We will unpack the binary type records themselves gently when we reach Part III.)*
 
-```{.c snippet="code/ch02/peek_vmlinux_btf.c" region="btf-walk-loop" location="code/ch02/peek_vmlinux_btf.c · main()" note="Walk /sys/kernel/btf/vmlinux and inspect core eBPF structs"}
+Next, Linux exposes live kernel switches as tiny one-line text files under `/proc/sys/`. With a seven-line `fopen`/`fscanf` helper:
+
+```{.c snippet="code/ch02/survey_territory.c" region="read-sysctl-int" location="code/ch02/survey_territory.c" note="Read an integer kernel toggle from /proc/sys/"}
+```
+
+we check **Stop 3**’s permission gate (`unprivileged_bpf_disabled`) and **Stop 5**’s execution engine switch (`bpf_jit_enable`):
+
+```{.c snippet="code/ch02/survey_territory.c" region="check-gate-and-jit" location="code/ch02/survey_territory.c · main()" note="Inspect the syscall permission switch and whether the Native JIT is active"}
+```
+
+Run `make -C code/ch02 run` as an ordinary user, and your machine reports its own live terrain:
+
+```text
+=== Crafting eBPF Ch02: Surveying Your Kernel's Live Territory ===
+
+[Stop 2] Self-Describing Kernel Dictionary (/sys/kernel/btf/vmlinux):
+         magic      = 0xeb9f (spells 'eBPF' in hex!)
+         type bytes = 3484116 bytes | string table = 2534762 bytes
+         contains 'bpf_prog'? yes | 'bpf_map'? yes | 'bpf_verifier_env'? yes
+
+[Stop 3] Syscall Gate (unprivileged_bpf_disabled = 2):
+         Guarded: loading eBPF programs requires privilege (CAP_BPF / sudo).
+
+[Stop 5] Execution Engine (bpf_jit_enable = 1):
+         Path 5B active: verified bytecode compiles directly to native CPU machine code!
+
+[Stop 6] Live Kernel Census: run `sudo ./code/ch02/survey_territory` to count active eBPF programs and maps on this machine.
 ```
 
 ::: {.kernel-mirror}
-[Kernel Mirror · `kernel/bpf/btf.c`]{.kernel-mirror-title}
+[Kernel Mirror · `kernel/bpf/btf.c` & `net/core/sysctl_net_core.c`]{.kernel-mirror-title}
 
-The `btf_type_payload_size()` helper and linear type-section scan you just wrote mirror `btf_parse_type_sec()` in `kernel/bpf/btf.c`. The real kernel adds strict bounds checks, cycle detection, bitfield validation, and an index table (`btf->types[]`) so subsequent CO-RE and `kfunc` lookups run in $O(1)$ time.
+When `survey_territory.c` opens `/sys/kernel/btf/vmlinux`, Linux serves the raw `__start_BTF` to `__stop_BTF` memory section embedded directly into the kernel image at build time (exposed via `kernel/bpf/sysfs_btf.c` and parsed inside the kernel by `kernel/bpf/btf.c`). And `bpf_jit_enable = 1` confirms that every program approved by `bpf_check()` on your machine is handed straight to `bpf_int_jit_compile()` to become native CPU instructions.
 :::
-
-Run `make -C code/ch02 run`—no `sudo` required—and watch your live kernel report the exact sizes of `struct bpf_verifier_env`, `struct bpf_reg_state`, and `struct tnum` (`value` at byte 0, `mask` at byte 8)!
 
 ---
 
 ::: {.challenges-box}
 ## Challenges
 
-1. **Dissect `struct bpf_reg_state`**: Extend `code/ch02/peek_vmlinux_btf.c` so that, just like `struct tnum`, it prints every top-level member name and byte offset of **`struct bpf_reg_state`** from your running kernel. Spot `smin_value`, `umax_value`, `var_off` (that’s the embedded `tnum`!), `id`, and `ref_obj_id`. Why does tracking a *single* virtual register take over 100 bytes?
-2. **Find the kernel’s verifier entry point**: Extend `peek_vmlinux_btf.c` to inspect `BTF_KIND_FUNC` nodes and check whether your running kernel exposes `bpf_check`, `bpf_prog_load`, or `bpf_int_jit_compile`, along with how many parameters their `BTF_KIND_FUNC_PROTO` declares.
-3. **The post-verification blind spot (thought experiment)**: Revisit Section 2.1.4’s fourth act—instruction rewriting. Suppose a kernel developer introduces an off-by-one bug in `do_misc_fixups()` *after* abstract interpretation has already approved a program, shifting a relative branch offset by one instruction. Will the Verifier catch that bug? Why does this class of bugs keep security researchers awake at night?
+1. **Take a live census**: Run `sudo ./code/ch02/survey_territory`. How many eBPF programs and Maps are *already* loaded and running quietly inside your operating system right now (loaded by `systemd`, Docker, or desktop services)?
+2. **Search for famous kernel structs**: Edit the `string_table_contains(...)` checks in `code/ch02/survey_territory.c` to search `/sys/kernel/btf/vmlinux` for `task_struct` (Linux’s representation of every running process/thread) and `sk_buff` (Linux’s core network packet structure). Are both present in your running kernel’s dictionary?
+3. **A blind-spot thought experiment**: Look back at Figure 2.1. Notice that **Stop 4’s final step** (rewriting map/helper placeholders) and **Stop 5B** (the Native JIT compiler) both modify or translate instructions *after* the Verifier’s safety proof has already finished. Suppose a kernel developer accidentally writes a bug in the x86-64 JIT compiler that translates an addition instruction into the wrong x86-64 register. Will the Verifier catch that bug? Keep this question in mind as you read the Research Note below!
 :::
 
 ::: {.design-note}
@@ -213,42 +252,48 @@ Run `make -C code/ch02 run`—no `sudo` required—and watch your live kernel re
 
 ## Where Should Trust Live?
 
-Of all the landmarks on our map, none draws more scrutiny from systems and PL researchers than Stop 4: **`kernel/bpf/verifier.c`**.
+Of all seven stops on our map, none attracts more attention from security engineers and computer-science researchers than **Stop 4: `kernel/bpf/verifier.c`**.
 
-Why is verifying eBPF so hard—and is putting a 25,000-line handwritten static analyzer inside the kernel’s **Trusted Computing Base (TCB)** really the right long-term architecture?
+Let’s pause and ask a big-picture design question: *Why is building an in-kernel Verifier so notoriously difficult—and how are researchers trying to make it faster, smarter, and mathematically trustworthy?*
 
-### How one abstract-arithmetic bug becomes root escalation
+### How a tiny math mistake becomes a full kernel takeover
 
-In a normal compiler, a miscomputed value-range analysis might miscompile a user program. In Linux eBPF, **the Verifier’s abstract bounds are the sole wall protecting Ring 0 memory**. Dozens of famous kernel CVEs (such as CVE-2020-8835, CVE-2021-3490, and CVE-2022-23222) share one terrifying recipe:
+In an ordinary C compiler like GCC or Clang, if an internal analysis pass miscalculates the possible range of an integer variable, the worst outcome is a buggy user application.
 
-1. An attacker crafts a convoluted sequence of bitwise ops and 32/64-bit subregister truncations.
-2. Due to an unsoundness bug in `tnum` or interval reduction, **the Verifier proves that register `R6` is strictly `0`**—even though at runtime **`R6` evaluates to `1`**.
-3. The attacker writes `map_value_ptr += R6 * 4096`.
-   * *In the Verifier’s world*: `0 * 4096 = 0` bytes added—safely inside the map value. **Approved!**
-   * *In JIT-compiled silicon*: `1 * 4096 = 4096` bytes added—an unchecked out-of-bounds read/write anywhere in kernel memory.
+Inside `kernel/bpf/verifier.c`, **the Verifier’s range tracking is the only wall guarding all of kernel memory**. Over the past few years, security researchers have discovered dozens of high-severity Linux kernel vulnerabilities (such as CVE-2020-8835 and CVE-2021-3490) that all follow one dramatic script:
 
-That forces the Verifier onto an impossible tightrope: it must be **strictly sound** (never accept an unsafe program), **highly precise** (rarely reject legitimate C idioms), and **blazingly fast** inside kernel-memory and millisecond latency budgets. Four major research lineages wrestle with this trilemma:
+1. An attacker writes a tricky sequence of bit shifts and 32-bit / 64-bit integer operations.
+2. Because of a subtle edge-case bug inside the Verifier’s range-tracking math, **the Verifier convinces itself that register `R6` is guaranteed to equal `0`**—even though when the CPU actually executes those instructions at runtime, **`R6` equals `1`**!
+3. Next, the attacker adds `R6 * 4096` to a valid Map pointer (`ptr += R6 * 4096`) and reads or writes through `ptr`.
+   * *During verification*: The Verifier calculates `0 * 4096 = 0` bytes of offset—right inside the allowed Map buffer—and **stamps the program safe**!
+   * *At runtime in native machine code*: `R6` is `1`, so `ptr` jumps `4096` bytes clean out of the buffer, giving the attacker unchecked read/write access to surrounding kernel memory.
 
-### 1. Path-sensitive non-relational enumeration (Mainline `verifier.c`)
+That puts Linux’s Verifier in a three-way squeeze. It must be **100% sound** (never approve an unsafe program), **accept real-world C code** (not reject ordinary loops with false alarms), and **finish in milliseconds** using very little kernel RAM. Four major research approaches tackle this challenge from different angles:
 
-Linux avoids textbook control-flow-merge widening (`Join`), opting instead for path-by-path simulation with heuristic state pruning. It handles quirky C patterns gracefully (e.g., equal-scalar ID propagation), but suffers worst-case exponential blowup (capped at 1,000,000 verified instructions) and recurring bugs in handwritten transfer functions.
+### 1. Path-by-path simulation (Linux’s mainline `verifier.c`)
 
-### 2. Formal relational abstract interpretation (*PREVAIL*, PLDI ’19)
+Linux’s built-in Verifier explores a program much like a human tracing execution on paper: at every `if` branch, it splits into two possibilities—walking down the “true” path first, then coming back to walk down the “false” path—while cleverly skipping paths that look redundant. This approach handles idiomatic C pointer checks well, but on complex programs with dozens of branches in sequence, the number of paths can explode exponentially (forcing Linux to cap verification at `1,000,000` simulated instructions), and keeping 25,000 lines of hand-written C range rules bug-free is a constant battle.
 
-Gershuni et al.’s ***PREVAIL*** (now deployed in production inside *eBPF-for-Windows*) replaces ad-hoc path enumeration with standard fixpoint iteration over the **Zone relational domain** ($x - y \le c$, via Difference Bound Matrices). Because Zones capture relationships like `i <= packet_len - 4` directly across loop joins, PREVAIL handles arbitrary nested loops in polynomial time with a formal soundness proof. Why hasn’t Linux simply swapped it in? Representing $O(N^2)$ difference matrices inside tight kernel memory budgets—while preserving Linux’s sprawling lock, RCU, `kfunc`, and context-rewriting semantics—remains an open engineering and research frontier.
+### 2. Tracking relationships between variables (*PREVAIL*, PLDI ’19)
 
-### 3. Formally verifying the Verifier and JIT (*Agni*, *Jitterbug*)
+Suppose your C code checks `if (offset + 4 <= packet_len)` before reading 4 bytes at `packet + offset`. Notice that safety does not depend on `offset` being a fixed constant like `10`—it depends on the *relationship between two variables* (`offset - packet_len <= -4`).
 
-Rather than replacing Linux’s C code, another wave verifies it directly:
+In a landmark PLDI 2019 paper, Gershuni et al. built ***PREVAIL*** (now used in production inside Microsoft’s *eBPF-for-Windows*). Instead of walking exponentially many separate paths, PREVAIL uses a mathematical table that tracks pairwise differences between variables (`x - y <= c`) and merges paths cleanly at loop heads—allowing it to verify arbitrary nested loops in predictable polynomial time. Adapting relational techniques like PREVAIL to fit inside Linux’s tight kernel-memory limits and rich helper ecosystem remains an active research frontier.
 
-* **Agni** (Vishwanathan et al., CAV ’22 / CAV ’23) translates Linux’s actual C transfer functions in `tnum.c` and `verifier.c` into SMT formulas (Z3), proving soundness and precision automatically—uncovering real kernel range-sync bugs and yielding a provably tighter `tnum_mul`.
-* **Jitterbug** (Nelson et al., OSDI ’20) symbolically verifies Linux’s BPF JIT backends instruction by instruction, closing the post-verification translation gap highlighted in Challenge 3.
+### 3. Using math provers to check the kernel’s C code (*Agni* & *Jitterbug*)
 
-### 4. Shifting proof search back to user space (Proof-Carrying Code)
+If we cannot easily replace Linux’s existing C code, can we use automated mathematics to *find bugs in the Verifier and JIT before attackers do*?
 
-Finally, consider George Necula’s classic **Proof-Carrying Code (PCC, POPL ’97)** insight: *discovering* a safety proof (loop invariants, relational fixpoints) is expensive, whereas *checking* an already-supplied proof is cheap and takes tiny code.
+* **Agni** (Vishwanathan et al., CAV ’22 / CAV ’23) translates the actual C range-tracking functions inside Linux’s `verifier.c` and `tnum.c` into logical formulas and feeds them to an automated theorem prover (an *SMT solver*, which exhaustively checks whether *any* 64-bit integer input out of $2^{64}$ possibilities can violate safety). Agni uncovered real range-tracking bugs in mainline Linux and helped design provably accurate replacements.
+* **Jitterbug** (Nelson et al., OSDI ’20) tackles the exact post-verifier blind spot from Challenge 3: it mathematically verifies Linux’s JIT compilers instruction-by-instruction to prove that the emitted native CPU bytes always match the verified eBPF bytecode.
 
-Today’s Linux eBPF does the exact opposite: we compile in user space with abundant RAM and CPU, strip away all invariants, and force Ring 0 to rediscover them from scratch inside 25,000 lines of heuristics. Attaching compact, checkable invariant certificates in `.BTF.ext`—so the kernel only runs a small, formally verified proof checker in a single linear pass—could eliminate path-explosion caps while shrinking the kernel’s TCB by an order of magnitude.
+### 4. Solve hard puzzles in User Space, check easy proofs in Ring 0 (Proof-Carrying Code)
 
-With the whole map in view, we are ready to descend into the valley. In Chapter 3 (*The eBPF Architecture*), we open up the machine itself and examine every register, stack byte, and 64-bit opcode field.
+Finally, think about solving a Sudoku puzzle. *Finding* the solution from a blank grid can take twenty minutes of trial and error; *checking* a completed grid to verify that every row, column, and box contains `1` through `9` takes ten seconds and twenty lines of code!
+
+Nearly thirty years ago, George Necula (POPL ’97) proposed **Proof-Carrying Code (PCC)** based on that exact asymmetry: let the user-space compiler do the slow, memory-hungry work of discovering safety invariants (where RAM and CPU time are plentiful), attach a tiny mathematical “proof certificate” to the binary, and put only a small, simple **proof checker** inside the kernel. Designing practical proof-carrying formats for modern Linux eBPF—shrinking `verifier.c` from 25,000 lines of complex heuristics down to a tiny, bug-proof checker—remains wide open for future research breakthroughs.
+
+---
+
+With the full map pinned to our wall, we are ready to descend from 30,000 feet and slow our pace right down. Starting in **Chapter 3 (*A Tiny Virtual CPU*)**, we take one focused concept per chapter—beginning with a calm, visual tour of the eBPF virtual machine’s 11 registers and 512-byte stack.
 :::

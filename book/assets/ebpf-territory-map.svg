@@ -41,7 +41,7 @@
   <!-- Box 2: Loader & CO-RE Relocation -->
   <rect x="60" y="122" width="560" height="54" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
   <text x="340" y="144" text-anchor="middle" class="box-title">2. User-Space Loader &amp; CO-RE Relocation</text>
-  <text x="340" y="164" text-anchor="middle" class="box-desc">Parse ELF · Create maps &amp; patch BPF_PSEUDO_MAP_FD · Adjust field offsets via /sys/kernel/btf/vmlinux</text>
+  <text x="340" y="164" text-anchor="middle" class="box-desc">Read .o file · Create maps &amp; fill blanks · Adjust struct offsets via /sys/kernel/btf/vmlinux</text>
 
   <!-- SYSCALL CANYON LINE -->
   <line x1="20" y1="232" x2="155" y2="232" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5 4"/>
@@ -67,7 +67,7 @@
   <!-- Box 4: Verifier -->
   <rect x="52" y="308" width="576" height="72" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.6"/>
   <text x="340" y="330" text-anchor="middle" class="box-title">4. Static Verifier &amp; Post-Verification Lowering</text>
-  <text x="340" y="350" text-anchor="middle" class="box-desc">CFG check · tnum + 64/32-bit interval abstract interpretation · Pointer/lock safety · Pruning · Rewrites</text>
+  <text x="340" y="350" text-anchor="middle" class="box-desc">Check jumps &amp; loops · Prove pointers &amp; bounds safe across all paths · Rewrite map &amp; helper calls</text>
   <text x="340" y="369" text-anchor="middle" class="box-file">kernel/bpf/verifier.c   ·   kernel/bpf/tnum.c</text>
 
   <!-- Branching Arrows 4 -> 5B (left) and 4 -> 5A (right) -->
@@ -96,8 +96,8 @@
   <!-- Box 6: Attachment & Trampolines (left bottom) + Box 7: Runtime (right bottom) -->
   <rect x="52" y="527" width="290" height="122" rx="6" fill="#ffffff" stroke="#b9d0e8" stroke-width="1.3"/>
   <text x="197" y="551" text-anchor="middle" class="box-title">6. Hooks &amp; BPF Trampolines</text>
-  <text x="197" y="573" text-anchor="middle" class="box-desc">fentry / fexit trampolines · kprobe · tracepoint</text>
-  <text x="197" y="592" text-anchor="middle" class="box-desc">XDP / TC · LSM · struct_ops (sched_ext)</text>
+  <text x="197" y="573" text-anchor="middle" class="box-desc">Function probes (fentry / kprobe / tracepoint)</text>
+  <text x="197" y="592" text-anchor="middle" class="box-desc">Network (XDP) · Security (LSM) · Schedulers</text>
   <text x="197" y="616" text-anchor="middle" class="box-file">kernel/bpf/trampoline.c</text>
   <text x="197" y="633" text-anchor="middle" class="box-file">kernel/sched/ext.c</text>
 
@@ -106,8 +106,8 @@
 
   <rect x="380" y="527" width="248" height="122" rx="6" fill="#ffffff" stroke="#b9d0e8" stroke-width="1.3"/>
   <text x="504" y="551" text-anchor="middle" class="box-title">7. Kernel Runtime &amp; State</text>
-  <text x="504" y="573" text-anchor="middle" class="box-desc">Array &amp; Hash Maps · RingBuf</text>
-  <text x="504" y="592" text-anchor="middle" class="box-desc">bpf_arena · Helpers · BTF kfuncs</text>
+  <text x="504" y="573" text-anchor="middle" class="box-desc">Shared Maps (Arrays, Hash Tables, RingBuf)</text>
+  <text x="504" y="592" text-anchor="middle" class="box-desc">Shared Arena · Allowed Helpers &amp; kfuncs</text>
   <text x="504" y="616" text-anchor="middle" class="box-file">hashtab.c · ringbuf.c</text>
   <text x="504" y="633" text-anchor="middle" class="box-file">arena.c · helpers.c</text>
 </svg>

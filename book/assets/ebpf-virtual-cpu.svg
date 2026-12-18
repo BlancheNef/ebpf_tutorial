@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 502" width="680" height="502" role="img" aria-label="Architecture of the eBPF virtual CPU: 11 64-bit registers R0 through R10, the 512-byte downward-growing stack anchored at R10, and 32-bit subregister zero-extension">
+  <defs>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f4c81"/>
+    </marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .zone-label { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; fill: #0f4c81; }
+      .zone-label-n { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; fill: #475569; }
+      .box-title { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 13.8px; font-weight: 700; fill: #0f172a; }
+      .box-desc { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 12px; fill: #475569; }
+      .box-warn { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11.5px; font-weight: 700; fill: #0f4c81; }
+      .mono-tag { font-family: "JetBrains Mono", monospace; font-size: 11px; fill: #0f4c81; }
+      .mono-muted { font-family: "JetBrains Mono", monospace; font-size: 10.8px; fill: #64748b; }
+      .mono-bold { font-family: "JetBrains Mono", monospace; font-size: 11.5px; font-weight: 700; fill: #0f172a; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="680" height="502" fill="#ffffff"/>
+
+  <!-- LEFT COLUMN: 11 VIRTUAL REGISTERS -->
+  <rect x="20" y="16" width="346" height="384" rx="10" fill="#f3f7fc" stroke="#b9d0e8" stroke-width="1.3"/>
+  <text x="36" y="37" class="zone-label">11 VIRTUAL REGISTERS (64-BIT EACH)</text>
+
+  <!-- R0: Return Value -->
+  <rect x="36" y="49" width="314" height="54" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.4"/>
+  <text x="48" y="70" class="box-title">R0  ·  Return Slot</text>
+  <text x="338" y="70" text-anchor="end" class="mono-tag">x86: %rax</text>
+  <text x="48" y="90" class="box-desc">Program exit value &amp; helper return result</text>
+
+  <!-- R1 - R5: Caller-Saved Argument Desk -->
+  <rect x="36" y="113" width="314" height="106" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="48" y="134" class="box-title">R1 – R5  ·  Argument Desk (Caller-Saved)</text>
+  <text x="48" y="155" class="box-desc">R1 holds event context (ctx) on entry</text>
+  <text x="338" y="155" text-anchor="end" class="mono-muted">%rdi</text>
+  <text x="48" y="174" class="box-desc">R1..R5 pass up to 5 args to kernel helpers</text>
+  <text x="338" y="174" text-anchor="end" class="mono-muted">%rdi..%r8</text>
+  <text x="48" y="195" class="box-warn">Wiped / clobbered after every helper call!</text>
+
+  <!-- R6 - R9: Callee-Saved Safe Lockers -->
+  <rect x="36" y="229" width="314" height="84" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="48" y="250" class="box-title">R6 – R9  ·  Safe Lockers (Callee-Saved)</text>
+  <text x="48" y="271" class="box-desc">Guaranteed preserved across helper calls</text>
+  <text x="48" y="291" class="box-desc">Save R1 here before calling helpers (r6 = r1)</text>
+  <text x="338" y="291" text-anchor="end" class="mono-muted">%rbx,%r13..15</text>
+
+  <!-- R10: Read-Only Frame Pointer -->
+  <rect x="36" y="323" width="314" height="62" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.6"/>
+  <text x="48" y="345" class="box-title">R10  ·  Frame Pointer (Read-Only)</text>
+  <text x="338" y="345" text-anchor="end" class="mono-tag">x86: %rbp</text>
+  <text x="48" y="366" class="box-desc">Fixed anchor pointing to stack ceiling (fp0)</text>
+
+  <!-- RIGHT COLUMN: 512-BYTE PRIVATE STACK -->
+  <rect x="394" y="16" width="266" height="384" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="410" y="37" class="zone-label-n">512-BYTE PRIVATE STACK</text>
+
+  <!-- Stack Top Ceiling Label & Line -->
+  <text x="414" y="68" class="mono-tag">fp + 0  (&amp;stack[512] — ceiling)</text>
+  <line x1="412" y1="78" x2="644" y2="78" stroke="#0f4c81" stroke-width="2.2"/>
+
+  <!-- Gutter Arrow from R10 (350, 354) cleanly up to Stack Ceiling (408, 78) -->
+  <path d="M 350 354 L 380 354 L 380 78 L 408 78" fill="none" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+
+  <!-- Stack Slot fp - 8 -->
+  <rect x="414" y="80" width="228" height="46" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+  <text x="424" y="100" class="mono-bold">fp - 8</text>
+  <text x="632" y="100" text-anchor="end" class="mono-muted">bytes [504..511]</text>
+  <text x="424" y="117" class="box-desc">*(u64 *)(r10 - 8)  ·  local / spill</text>
+
+  <!-- Stack Slot fp - 16 -->
+  <rect x="414" y="126" width="228" height="46" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+  <text x="424" y="146" class="mono-bold">fp - 16</text>
+  <text x="632" y="146" text-anchor="end" class="mono-muted">bytes [496..503]</text>
+  <text x="424" y="163" class="box-desc">*(u64 *)(r10 - 16) ·  local / spill</text>
+
+  <!-- Stack Slot fp - 24 -->
+  <rect x="414" y="172" width="228" height="46" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+  <text x="424" y="192" class="mono-bold">fp - 24</text>
+  <text x="632" y="192" text-anchor="end" class="mono-muted">bytes [488..495]</text>
+  <text x="424" y="209" class="box-desc">*(u64 *)(r10 - 24) ·  local / spill</text>
+
+  <!-- Stack Middle Growth Region -->
+  <rect x="414" y="218" width="228" height="94" fill="#f3f7fc" stroke="#cbd5e1" stroke-width="1.1" stroke-dasharray="4 3"/>
+  <line x1="436" y1="234" x2="436" y2="294" stroke="#64748b" stroke-width="1.4" marker-end="url(#arrow-muted)"/>
+  <text x="452" y="256" class="box-desc">Grows downward via</text>
+  <text x="452" y="275" class="box-desc">negative offsets from R10</text>
+  <text x="452" y="294" class="mono-muted">(no push / pop instructions)</text>
+
+  <!-- Stack Floor Slot fp - 512 -->
+  <rect x="414" y="312" width="228" height="46" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+  <text x="424" y="332" class="mono-bold">fp - 512</text>
+  <text x="632" y="332" text-anchor="end" class="mono-muted">bytes [0..7]</text>
+  <text x="424" y="349" class="box-desc">*(u64 *)(r10 - 512) · stack floor</text>
+
+  <line x1="412" y1="358" x2="644" y2="358" stroke="#64748b" stroke-width="1.6"/>
+  <text x="528" y="381" text-anchor="middle" class="mono-muted">Below fp-512: rejected at load time</text>
+
+  <!-- BOTTOM STRIP: 64-BIT RN vs 32-BIT SUBREGISTER WN -->
+  <rect x="20" y="414" width="640" height="74" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="36" y="435" class="zone-label-n">64-BIT REGISTER (RN)  VS.  32-BIT SUBREGISTER (WN)</text>
+
+  <rect x="36" y="445" width="304" height="31" rx="4" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="188" y="465" text-anchor="middle" class="box-desc">Bits 63 .. 32  (zeroed to 0x00000000 on any wN write)</text>
+
+  <rect x="340" y="445" width="304" height="31" rx="4" fill="#ffffff" stroke="#0f4c81" stroke-width="1.5"/>
+  <text x="492" y="465" text-anchor="middle" class="mono-bold">Bits 31 .. 0  —  subregister wN</text>
+</svg>

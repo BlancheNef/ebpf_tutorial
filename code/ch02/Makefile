@@ -1,12 +1,12 @@
 CC      := gcc
 CFLAGS  := -std=c11 -Wall -Wextra -Werror -O2
-TARGET  := peek_vmlinux_btf
+TARGET  := survey_territory
 
 .PHONY: all run clean
 
 all: $(TARGET)
 
-$(TARGET): peek_vmlinux_btf.c
+$(TARGET): survey_territory.c
 	$(CC) $(CFLAGS) -o $@ $<
 
 run: $(TARGET)

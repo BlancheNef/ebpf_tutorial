@@ -9,13 +9,14 @@ book:
   title: "Crafting eBPF"
   subtitle: "From Raw Bytecode to Linux Kernel Internals and Research Frontiers"
   author: "Gemini 4 Carbon"
-  date: "2026 12 9"
+  date: "2026 12 10"
   chapters:
     - index.qmd
     - part: "I. Welcome"
       chapters:
         - book/part1-welcome/01-introduction.qmd
         - book/part1-welcome/02-a-map-of-the-territory.qmd
+        - book/part1-welcome/03-a-tiny-virtual-cpu.qmd
 
 filters:
   - filters/snippet.lua

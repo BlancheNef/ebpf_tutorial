@@ -1,0 +1,246 @@
+---
+title: "A1. ISA Quick Reference"
+subtitle: "Backmatter · Living Desk Card (RFC 9669 & Linux UAPI, Chapters 1–4)"
+---
+
+::: {.epigraph}
+A desk-side reference aligned with **IETF RFC 9669** (*BPF Instruction Set Architecture*) and Linux’s `<linux/bpf.h>`, covering every register and base instruction encoding introduced so far.
+:::
+
+::: {.aside}
+**A living appendix**  
+This card grows alongside our progress. Right now it covers **only the foundational ISA from Chapters 1–4**. Map relocations, atomic ops, subprogram calls, and CPUv4 extensions will be appended into Section A1.6 as soon as we build them in later parts.
+:::
+
+Whenever you are hand-decoding hex bytes, writing our disassembler in Chapter 5, crafting raw `struct bpf_insn` programs in Part II, or building our `minibpf` interpreter in Part IV, keep this page open beside your editor.
+
+---
+
+## A1.1 Registers, Subregisters & Stack Layout
+
+Every eBPF program executes against eleven 64-bit registers (`R0`–`R10`), lower 32-bit subregister views (`w0`–`w9`), and a fixed **512-byte downward-growing stack**:
+
+```text
+  63                              32 31                               0
+ +----------------------------------+----------------------------------+
+ |   Upper 32 bits of RN            |   Lower 32 bits: subregister wN  |
+ |   (auto-zeroed on any wN write!) |   (used by ALU and JMP32 ops)    |
+ +----------------------------------+----------------------------------+
+
+  Register File (88 bytes)              512-Byte Private Stack
+ +--------+------------------------+   +------------------------+ <- R10 (fp + 0)
+ | R0     | Return value           |   | *(u64 *)(r10 - 8)      |    &stack[512]
+ +--------+------------------------+   +------------------------+ <- fp - 8
+ | R1     | Entry ctx / Arg 1  [C] |   | *(u64 *)(r10 - 16)     |
+ | R2..R5 | Helper Args 2..5   [C] |   +------------------------+ <- fp - 16
+ +--------+------------------------+   |          ...           |
+ | R6..R9 | Callee-saved       [S] |   |    (grows downward)    |
+ +--------+------------------------+   +------------------------+
+ | R10    | Frame ptr (RO)     [S] |   | *(u64 *)(r10 - 512)    |
+ +--------+------------------------+   +------------------------+ <- fp - 512
+   [C] = Caller-saved (clobbered!)                                   &stack[0]
+   [S] = Preserved across calls
+```
+
+| Register (`64b / 32b`) | Hex Nibble | ABI Role & Lifetime Across `call` | x86-64 Twin |
+| :--- | :--- | :--- | :--- |
+| **`R0` / `w0`** | `0x0` | Program exit value & helper return result *(overwritten)* | `%rax` |
+| **`R1` / `w1`** | `0x1` | Entry `ctx` pointer; Helper Arg 1 *(caller-saved, clobbered)* | `%rdi` |
+| **`R2` / `w2`** | `0x2` | Helper Arg 2 *(caller-saved, clobbered)* | `%rsi` |
+| **`R3` / `w3`** | `0x3` | Helper Arg 3 *(caller-saved, clobbered)* | `%rdx` |
+| **`R4` / `w4`** | `0x4` | Helper Arg 4 *(caller-saved, clobbered)* | `%rcx` |
+| **`R5` / `w5`** | `0x5` | Helper Arg 5 *(caller-saved, clobbered)* | `%r8` |
+| **`R6`–`R9` / `w6`–`w9`** | `0x6`–`0x9` | Safe lockers: **callee-saved** *(preserved across `call`)* | `%rbx`, `%r13`–`%r15` |
+| **`R10`** *(64-bit only)* | `0xa` | **Read-only** stack frame pointer (`fp0`, ceiling `&stack[512]`) | `%rbp` |
+
+---
+
+## A1.2 Basic (64-Bit) & Wide (128-Bit) Instruction Encoding
+
+### Basic 64-Bit Instruction (`struct bpf_insn` — RFC 9669 §3.1)
+
+Every standard instruction occupies one 64-bit (`8`-byte) slot. Following RFC 9669’s 32-bit row convention, Bytes `0..3` form the top row and Bytes `4..7` (`imm`) form the bottom row:
+
+::: {.aside}
+**RFC 9669 vs. `<linux/bpf.h>` naming**  
+Watch out for one small naming shift when reading RFC 9669 alongside Linux kernel C code: RFC 9669 calls Byte 0 **`opcode`** (and calls its upper 4 bits `code`), whereas Linux’s `struct bpf_insn` names Byte 0 **`.code`** (and extracts the upper 4 bits with `BPF_OP(insn.code)`).
+:::
+
+```text
+  Byte 0          Byte 1          Bytes 2..3 (16 bits)
+ 0                   1                   2                   3
+ 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|  opcode/code  |     regs      |          offset (off)         |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|                           imm (32b)                           |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+  Bytes 4..7 (32-bit signed immediate, host endianness)
+```
+
+Inside **Byte 1 (`regs`)**, the two 4-bit register numbers flip order depending on host byte endianness (RFC 9669 §3.1):
+
+```text
+Little-endian host (x86-64, ARM64)       Big-endian host (s390x)
+  7   6   5   4   3   2   1   0            7   6   5   4   3   2   1   0
++---------------+---------------+        +---------------+---------------+
+|    src_reg    |    dst_reg    |        |    dst_reg    |    src_reg    |
++---------------+---------------+        +---------------+---------------+
+  high nibble     low nibble               high nibble     low nibble
+
+Example (`r1 += 0x11223344`, opcode=0x07, dst=R1, src=R0, off=0):
+  Little-endian bytes:  07  01  00 00  44 33 22 11
+  Big-endian bytes   :  07  10  00 00  11 22 33 44
+```
+
+*(Rule from RFC 9669 §3.1: Any field unused by an instruction **must** be set to `0`; the Linux Verifier rejects instructions carrying non-zero garbage in unused fields.)*
+
+### Wide 128-Bit Instruction (`LD_IMM64` — RFC 9669 §3.2 & §5.4)
+
+To load a full 64-bit value, `LD_IMM64` (`opcode = 0x18`) appends a second 64-bit pseudo-slot immediately after the first:
+
+```text
+ 0                   1                   2                   3
+ 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+| opcode = 0x18 | src=0 |  dst  |          offset = 0           |  Slot i
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+  (insn[i])
+|                      imm  (bits 31..0)                        |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|                     reserved (all zeros)                      |  Slot i + 1
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+  (insn[i+1])
+|                   next_imm  (bits 63..32)                     |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+  64-bit value:  dst = ((u64)(u32)next_imm << 32) | (u32)imm
+  Next PC     :  i + 2
+```
+
+### The Eight Instruction Classes (`opcode & 0x07` — RFC 9669 §3.3)
+
+The 3 least-significant bits of Byte 0 select the instruction class and determine how the remaining 5 bits of Byte 0 are parsed:
+
+| `code & 0x07` | RFC / UAPI Name | Description | Byte 0 Layout |
+| :--- | :--- | :--- | :--- |
+| **`0x00`** | `LD` (`BPF_LD`) | Non-standard / wide loads (`LD_IMM64`) | Load/Store (`3+2+3`) |
+| **`0x01`** | `LDX` (`BPF_LDX`) | Load memory `[src + off]` into `dst` | Load/Store (`3+2+3`) |
+| **`0x02`** | `ST` (`BPF_ST`) | Store immediate `imm` into `[dst + off]` | Load/Store (`3+2+3`) |
+| **`0x03`** | `STX` (`BPF_STX`) | Store register `src` into `[dst + off]` | Load/Store (`3+2+3`) |
+| **`0x04`** | `ALU` (`BPF_ALU`) | 32-bit arithmetic on `w0`–`w9` | Arithmetic/Jump (`4+1+3`) |
+| **`0x05`** | `JMP` (`BPF_JMP`) | 64-bit branches, `call`, and `exit` | Arithmetic/Jump (`4+1+3`) |
+| **`0x06`** | `JMP32` (`BPF_JMP32`) | 32-bit branches comparing `w0`–`w9` | Arithmetic/Jump (`4+1+3`) |
+| **`0x07`** | `ALU64` (`BPF_ALU64`) | 64-bit arithmetic on `r0`–`r9` | Arithmetic/Jump (`4+1+3`) |
+
+---
+
+## A1.3 Arithmetic & Byte-Swap Instructions (RFC 9669 §4.1–4.2)
+
+For `ALU` (`0x04`), `JMP` (`0x05`), `JMP32` (`0x06`), and `ALU64` (`0x07`), Byte 0 divides into **`4 + 1 + 3` bits**:
+
+```text
+  7   6   5   4   3   2   1   0
++---------------+---+-----------+
+|    op code    | s |   class   |
++---------------+---+-----------+
+ \_____ 4b ____/ 1b  \___ 3b __/
+  BPF_OP(code)   s=0: BPF_K (0x00) -> source is 32-bit `imm`
+  (0x00..0xd0)   s=1: BPF_X (0x08) -> source is `src_reg`
+```
+
+::: {.aside}
+**Safe division & shift rules**  
+Per RFC 9669 §4.1, integer overflow wraps modularly; `DIV` by `0` yields `0` (never faults); `MOD` by `0` leaves `dst` unchanged (`ALU64`) or zeroes only the upper 32 bits (`ALU`); and bit shifts mask the shift count (`& 63` for 64-bit, `& 31` for 32-bit).
+:::
+
+Standard arithmetic instructions keep `off = 0`:
+
+| `BPF_OP` (`code & 0xf0`) | `ALU64` (`K` / `X`) | `ALU` 32b (`K` / `X`) | Operation (`val` = `imm` or `src`) |
+| :--- | :--- | :--- | :--- |
+| **`BPF_ADD` (`0x00`)** | `0x07` / `0x0f` | `0x04` / `0x0c` | `dst += val` |
+| **`BPF_SUB` (`0x10`)** | `0x17` / `0x1f` | `0x14` / `0x1c` | `dst -= val` |
+| **`BPF_MUL` (`0x20`)** | `0x27` / `0x2f` | `0x24` / `0x2c` | `dst *= val` |
+| **`BPF_DIV` (`0x30`)** | `0x37` / `0x3f` | `0x34` / `0x3c` | `dst = (val != 0) ? (dst / val) : 0` *(unsigned)* |
+| **`BPF_OR` (`0x40`)** | `0x47` / `0x4f` | `0x44` / `0x4c` | `dst \|= val` |
+| **`BPF_AND` (`0x50`)** | `0x57` / `0x5f` | `0x54` / `0x5c` | `dst &= val` |
+| **`BPF_LSH` (`0x60`)** | `0x67` / `0x6f` | `0x64` / `0x6c` | `dst <<= (val & mask)` |
+| **`BPF_RSH` (`0x70`)** | `0x77` / `0x7f` | `0x74` / `0x7c` | `dst >>= (val & mask)` *(logical zero-fill)* |
+| **`BPF_NEG` (`0x80`)** | `0x87` *(unary)* | `0x84` *(unary)* | `dst = -dst` *(`BPF_K` bit = 0; `imm` = 0)* |
+| **`BPF_MOD` (`0x90`)** | `0x97` / `0x9f` | `0x94` / `0x9c` | `dst = (val != 0) ? (dst % val) : dst` *(unsigned)* |
+| **`BPF_XOR` (`0xa0`)** | `0xa7` / `0xaf` | `0xa4` / `0xac` | `dst ^= val` |
+| **`BPF_MOV` (`0xb0`)** | `0xb7` / `0xbf` | `0xb4` / `0xbc` | `dst = val` |
+| **`BPF_ARSH` (`0xc0`)** | `0xc7` / `0xcf` | `0xc4` / `0xcc` | `dst >>= (val & mask)` *(signed arithmetic)* |
+| **`BPF_END` (`0xd0`)** | `0xd7` *(bswap)* | `0xd4` (LE) / `0xdc` (BE) | Endian swap in place (`imm` ∈ `{16, 32, 64}`) |
+
+---
+
+## A1.4 Jump, Call & Exit Instructions (RFC 9669 §4.3)
+
+Jump instructions reuse the `4 + 1 + 3` Byte 0 format above (`BPF_JMP = 0x05` compares full 64-bit values; `BPF_JMP32 = 0x06` compares lower 32-bit values). When a branch is taken, `PC` jumps to **`PC + 1 + off`**:
+
+```text
+  insn[PC]     :  if r6 == 0 goto +1   (off = +1)
+  insn[PC + 1] :  r0 = 99              <-- skipped when r6 == 0
+  insn[PC + 2] :  exit                 <-- lands here (PC + 1 + 1)
+```
+
+| `BPF_OP` (`code & 0xf0`) | `JMP` 64b (`K` / `X`) | `JMP32` (`K` / `X`) | Action / Condition (`val` = `imm` or `src`) |
+| :--- | :--- | :--- | :--- |
+| **`BPF_JA` (`0x00`)** | `0x05` *(uses `off`)* | — | Unconditional `PC += 1 + off` |
+| **`BPF_JEQ` (`0x10`)** | `0x15` / `0x1d` | `0x16` / `0x1e` | Jump if `dst == val` |
+| **`BPF_JGT` (`0x20`)** | `0x25` / `0x2d` | `0x26` / `0x2e` | Jump if `dst > val` *(unsigned)* |
+| **`BPF_JGE` (`0x30`)** | `0x35` / `0x3d` | `0x36` / `0x3e` | Jump if `dst >= val` *(unsigned)* |
+| **`BPF_JSET` (`0x40`)** | `0x45` / `0x4d` | `0x46` / `0x4e` | Jump if `(dst & val) != 0` |
+| **`BPF_JNE` (`0x50`)** | `0x55` / `0x5d` | `0x56` / `0x5e` | Jump if `dst != val` |
+| **`BPF_JSGT` (`0x60`)** | `0x65` / `0x6d` | `0x66` / `0x6e` | Jump if `dst > val` *(signed)* |
+| **`BPF_JSGE` (`0x70`)** | `0x75` / `0x7d` | `0x76` / `0x7e` | Jump if `dst >= val` *(signed)* |
+| **`BPF_CALL` (`0x80`)** | `0x85` *(helper `imm`)* | — | Call kernel helper ID `imm` (`src_reg = 0`) |
+| **`BPF_EXIT` (`0x90`)** | `0x95` *(no operands)* | — | Return from program (exit value in `R0`) |
+| **`BPF_JLT` (`0xa0`)** | `0xa5` / `0xad` | `0xa6` / `0xae` | Jump if `dst < val` *(unsigned)* |
+| **`BPF_JLE` (`0xb0`)** | `0xb5` / `0xbd` | `0xb6` / `0xbe` | Jump if `dst <= val` *(unsigned)* |
+| **`BPF_JSLT` (`0xc0`)** | `0xc5` / `0xcd` | `0xc6` / `0xce` | Jump if `dst < val` *(signed)* |
+| **`BPF_JSLE` (`0xd0`)** | `0xd5` / `0xdd` | `0xd6` / `0xde` | Jump if `dst <= val` *(signed)* |
+
+---
+
+## A1.5 Load & Store Instructions (RFC 9669 §5.1)
+
+For memory classes (`LD = 0x00`, `LDX = 0x01`, `ST = 0x02`, `STX = 0x03`), Byte 0 divides into **`3 + 2 + 3` bits**:
+
+```text
+  7   6   5   4   3   2   1   0
++-----------+-------+-----------+
+|   mode    |  sz   |   class   |
++-----------+-------+-----------+
+ \___ 3b __/ \_ 2b _/ \___ 3b __/
+  BPF_MODE    BPF_SIZE  BPF_CLASS
+
+  Modes (bits 7..5) covered so far:
+    BPF_IMM (0x00) : 64-bit immediate (`LD_IMM64` = 0x00 | 0x18 | 0x00 = 0x18)
+    BPF_MEM (0x60) : Regular `[base_reg + off]` pointer load / store
+
+  Sizes (bits 4..3):
+    BPF_W   (0x00) : 4 bytes (32-bit word)
+    BPF_H   (0x08) : 2 bytes (16-bit half-word)
+    BPF_B   (0x10) : 1 byte  (8-bit byte)
+    BPF_DW  (0x18) : 8 bytes (64-bit double-word)
+```
+
+Regular `BPF_MEM` (`0x60`) opcodes (note that `LDX` zero-extends 8-, 16-, and 32-bit loads into 64-bit `dst_reg`):
+
+| Width (`BPF_SIZE`) | `LDX` (`dst = *[src+off]`) | `STX` (`*[dst+off] = src`) | `ST` (`*[dst+off] = imm`) |
+| :--- | :--- | :--- | :--- |
+| **`BPF_B` (`0x10`, `u8`)** | **`0x71`** | **`0x73`** | **`0x72`** |
+| **`BPF_H` (`0x08`, `u16`)** | **`0x69`** | **`0x6b`** | **`0x6a`** |
+| **`BPF_W` (`0x00`, `u32`)** | **`0x61`** | **`0x63`** | **`0x62`** |
+| **`BPF_DW` (`0x18`, `u64`)** | **`0x79`** | **`0x7b`** | **`0x7a`** |
+
+---
+
+## A1.6 Reserved Slots (Expanded in Future Chapters)
+
+To keep this reference clear of premature buzzwords, the remaining RFC 9669 extensions will appear here as we build them:
+
+* **Part II (Maps — RFC 9669 §5.4.1)**: `LD_IMM64` non-zero `src_reg` subtypes (`BPF_PSEUDO_MAP_FD = 1`, `BPF_PSEUDO_MAP_VALUE = 2`) for kernel Map addresses.
+* **Part II & IV (Atomics — RFC 9669 §5.3)**: `BPF_ATOMIC` (`0xc0`) multi-CPU memory updates (`ADD`, `OR`, `AND`, `XOR`, `XCHG`, `CMPXCHG`, `BPF_FETCH`).
+* **Part IV (Program-Local Calls — RFC 9669 §4.3.2)**: `BPF_CALL` (`0x85`) with `src_reg = 1` (`BPF_PSEUDO_CALL`) for calling BPF subprograms by PC-relative offset.
+* **Part IV & VI (CPUv4 / Conformance Extensions)**: Signed division/modulo (`SDIV`/`SMOD` with `off = 1`), sign-extending register moves (`MOVSX` with `off = 8/16/32`), sign-extending memory loads (`BPF_MEMSX = 0x80`), 32-bit-offset `JA` (`0x06`), and `bpf_arena` pointer casts.

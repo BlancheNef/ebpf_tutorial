@@ -158,5 +158,5 @@ make -C code/ch04 run
 
 ### Backmatter
 
-* **Appendix I: eBPF Instruction Set Quick Reference** — Visual bitfield diagrams, opcode tables, and register ABI summary.
+* **[Appendix I: eBPF Instruction Set Quick Reference](book/appendix/a1-isa-quick-reference.qmd)** — Living desk-reference card for register conventions, `struct bpf_insn` fields, and exact `Byte 0` hex tables (currently covering Chapters 1–4; expanded as new encodings arrive).
 * **Appendix II: Linux `kernel/bpf/` Source File Map** — File-by-file guide and key data-structure cross-reference for Linux 6.x.

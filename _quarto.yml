@@ -18,6 +18,9 @@ book:
         - book/part1-welcome/02-a-map-of-the-territory.qmd
         - book/part1-welcome/03-a-tiny-virtual-cpu.qmd
         - book/part1-welcome/04-inside-a-64-bit-instruction.qmd
+    - part: "Backmatter"
+      chapters:
+        - book/appendix/a1-isa-quick-reference.qmd
 
 filters:
   - filters/snippet.lua

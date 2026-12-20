@@ -108,6 +108,30 @@
       "color": "amber",
       "createdAt": "2026-12-16T09:47:39.704Z",
       "updatedAt": "2026-12-16T09:47:39.704Z"
+    },
+    {
+      "id": "ann_mxvivw8v_xxkpp",
+      "page": "book/part1-welcome/05-reading-bytecode-a-tiny-disassembler.html",
+      "chapterTitle": "5. Reading Bytecode: A Tiny Disassembler",
+      "quote": "boilerplate",
+      "prefix": "ping out seven lines of curly-brace ",
+      "suffix": " for every single instruction:\n{\n   ",
+      "note": "样板文件，样板文本",
+      "color": "amber",
+      "createdAt": "2026-12-20T07:26:39.871Z",
+      "updatedAt": "2026-12-20T07:26:39.871Z"
+    },
+    {
+      "id": "ann_mxvnfn53_xxqm5",
+      "page": "book/part1-welcome/05-reading-bytecode-a-tiny-disassembler.html",
+      "chapterTitle": "5. Reading Bytecode: A Tiny Disassembler",
+      "quote": "redacting",
+      "prefix": "s, BPF-to-BPF subprogram calls, and ",
+      "suffix": " raw kernel pointers when allow_ptr_",
+      "note": "编辑，修订",
+      "color": "amber",
+      "createdAt": "2026-12-20T09:33:59.655Z",
+      "updatedAt": "2026-12-20T09:34:11.233Z"
     }
   ]
 }

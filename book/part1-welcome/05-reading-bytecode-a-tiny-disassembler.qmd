@@ -1,0 +1,259 @@
+---
+title: "5. Reading Bytecode: A Tiny Disassembler"
+subtitle: "Part I · Welcome"
+---
+
+::: {.epigraph}
+“Programs must be written for people to read, and only incidentally for machines to execute.”
+
+[— Harold Abelson & Gerald Jay Sussman, *SICP*]{.epigraph-author}
+:::
+
+In Chapter 4, we decoded raw 8-byte instructions by hand—splitting Byte 0 into bit slices, reading `[src][dst]` register nibbles out of Byte 1, and piecing together two-slot 64-bit constants. Doing that with pencil and paper once is illuminating. Doing it for a fifteen-instruction program in Part II would drive anyone up the wall.
+
+Equally painful is *writing* raw programs the way we did in Chapters 1 and 4, typing out seven lines of curly-brace boilerplate for every single instruction:
+
+```c
+{
+    .code    = BPF_ALU64 | BPF_MOV | BPF_X,
+    .dst_reg = BPF_REG_6,
+    .src_reg = BPF_REG_1,
+    .off     = 0,
+    .imm     = 0,
+},
+```
+
+One accidental swap of `.dst_reg` and `.src_reg`, or one miscounted jump offset, and you are stuck staring at a wall of hexadecimal numbers trying to spot your typo.
+
+Before we cross the `sys_bpf()` border into Part II and begin feeding real programs to the live Linux kernel, let’s close out Part I by building **two small, sharp tools** we will reuse for the rest of the book:
+
+1. **One-line C instruction-builder macros** (`BPF_MOV64_REG`, `BPF_STX_MEM`, `BPF_LD_IMM64`, `BPF_JMP32_IMM`, …) so hand-crafted bytecode reads cleanly down the page.
+2. **A 160-line table-driven disassembler** (`code/ch05/tiny_disasm.c`) that turns any `struct bpf_insn[]` array in RAM into the **exact same human-readable assembly syntax** printed by the Linux kernel Verifier!
+
+Best of all, neither tool is a throwaway toy. Both mirror real files inside the Linux kernel source tree—`include/linux/filter.h` and `kernel/bpf/disasm.c`. By the end of this chapter, you will have read and understood **your very first complete `.c` file inside `kernel/bpf/`**.
+
+---
+
+## 5.1 Taming Curly Braces: Kernel-Style Builder Macros
+
+How do Linux kernel developers themselves write raw bytecode inside kernel self-tests and internal trampolines? They use a set of clean C99 helper macros defined in `include/linux/filter.h`. Because `filter.h` is an internal kernel header (not installed under `/usr/include/linux/`), let’s craft our own clean, self-contained version in `code/ch05/bpf_insn_macros.h` using the **exact same macro names and argument order** as the Linux kernel.
+
+### 5.1.1 A tiny C99 gem: Compound literals
+
+Every macro in `bpf_insn_macros.h` relies on one neat C99 feature called a **compound literal**:
+
+```c
+((struct bpf_insn){ .code = ..., .dst_reg = ..., .src_reg = ..., .off = 0, .imm = 0 })
+```
+
+Think of `(struct bpf_insn){ ... }` as creating an unnamed `struct bpf_insn` value right on the spot—usable both inside an array initializer (`const struct bpf_insn prog[] = { ... };`) and as a normal value assigned to a variable! Better yet, the C standard guarantees that any struct field you omit is **zero-initialized automatically**, keeping unused fields clean as required by RFC 9669.
+
+With compound literals in hand, our move and math macros (`ALU64` and `ALU`) shrink seven lines of boilerplate down to one crisp line:
+
+```{.c snippet="code/ch05/bpf_insn_macros.h" region="macro-alu-mov" location="code/ch05/bpf_insn_macros.h" note="One-line C99 compound-literal macros for 64-bit and 32-bit moves and math"}
+```
+
+::: {.aside}
+**Why wrap `(DST)` in parentheses?**  
+In C macros, wrapping every parameter like `.imm = (IMM)` prevents operator-precedence surprises if a caller passes an expression such as `BPF_MOV64_IMM(BPF_REG_0, 10 + 32)`.
+:::
+
+Look how readable that already is: `BPF_MOV64_REG(BPF_REG_6, BPF_REG_1)` reads almost word-for-word like `r6 = r1`.
+
+### 5.1.2 Memory macros and the two-slot `BPF_LD_IMM64` trick
+
+Next come standard `[reg + off]` memory loads and stores (`BPF_LDX_MEM`, `BPF_STX_MEM`, `BPF_ST_MEM`), followed by a clever macro for our double-wide 16-byte instruction `LD_IMM64`:
+
+```{.c snippet="code/ch05/bpf_insn_macros.h" region="macro-mem-ldimm64" location="code/ch05/bpf_insn_macros.h" note="Memory load/store macros and the two-slot comma-separated BPF_LD_IMM64 macro"}
+```
+
+Look closely at the comma right in the middle of `BPF_LD_IMM64_RAW`!
+
+Because `LD_IMM64` occupies **two consecutive 8-byte slots** in a `struct bpf_insn[]` array, the macro expands to **two `(struct bpf_insn){ ... }` literals separated by a comma**:
+
+* **Slot 1** gets `code = 0x18` and `(int32_t)(uint32_t)(IMM64)` (the lower 32 bits).
+* **Slot 2** gets `code = 0` and `(int32_t)(uint32_t)(((uint64_t)(IMM64)) >> 32)` (the upper 32 bits).
+
+Just keep one thing in mind whenever you drop `BPF_LD_IMM64(...)` into a program array: even though it looks like one line of C source, it adds **two** elements to `prog[]` (so if you jump *over* an `LD_IMM64`, remember to count two slots in your jump offset!).
+
+### 5.1.3 Jumps, helper calls, and `exit`
+
+Finally, we add branches (`target = PC + 1 + OFF`), helper calls, and `exit`:
+
+```{.c snippet="code/ch05/bpf_insn_macros.h" region="macro-jmp-call" location="code/ch05/bpf_insn_macros.h" note="Control-flow macros matching Linux's include/linux/filter.h"}
+```
+
+---
+
+## 5.2 Designing a Table-Driven Disassembler
+
+Now let’s flip the coin over: given an arbitrary array of `struct bpf_insn` bytes in memory, how do we print clean assembly lines without writing a 200-line tangle of `if / else if` statements?
+
+Figure 5.1 shows the exact architecture used by Linux’s own `kernel/bpf/disasm.c`—and by our `code/ch05/tiny_disasm.c`.
+
+::: {.book-figure}
+![](../assets/ebpf-disasm-pipeline.svg)
+
+[Figure 5.1 — From C99 builder macros to human-readable assembly: bit-sliced lookup tables and `pc += 1` versus `pc += 2` stepping inside our disassembler.]{.figure-caption}
+:::
+
+Two small C idioms keep the entire disassembler under 160 lines.
+
+### 5.2.1 Idiom 1: Bit-sliced lookup tables
+
+Remember from Chapter 4 (and Appendix I) how Byte 0 encodes math operations (`BPF_OP(code)`):
+
+* `BPF_ADD` is `0x00`, `BPF_SUB` is `0x10`, `BPF_MUL` is `0x20`, …, `BPF_END` is `0xd0`.
+
+Notice the trailing `0` in every hex value! Those operation codes live in **bits `7..4`** of Byte 0. If we shift `BPF_OP(code)` right by 4 bits (`BPF_OP(code) >> 4`), `0x00..0xd0` collapse into consecutive array indices **`0` through `13`**!
+
+Similarly, memory widths (`BPF_SIZE(code)`) live in **bits `4..3`**, so shifting right by 3 bits (`BPF_SIZE(code) >> 3`) collapses `BPF_W`, `BPF_H`, `BPF_B`, and `BPF_DW` into array indices **`0` through `3`**!
+
+Using C99 **designated array initializers** (`[index] = value`), we can map every math operator, jump operator, and C pointer type in three tiny tables—copied straight from the idea in `kernel/bpf/disasm.c`:
+
+```{.c snippet="code/ch05/tiny_disasm.c" region="lookup-tables" location="code/ch05/tiny_disasm.c" note="Bit-shifted designated initializers turn opcode bits directly into C operator strings"}
+```
+
+Any unassigned slot in those 16-entry arrays (such as index `14` or `15`) is automatically set to `NULL` by the C compiler, giving us free detection of invalid opcodes!
+
+### 5.2.2 Idiom 2: Naming 200+ kernel helpers in four lines of C
+
+What happens when our disassembler meets a helper call like `85 00 00 00 05 00 00 00` (`BPF_CALL` with `imm = 5`)? Printing `call #5` works, but printing **`call bpf_ktime_get_ns#5`**—the exact helper name—is ten times friendlier!
+
+Do we have to type out a 211-line table of every helper function in Linux by hand? Take a peek inside `/usr/include/linux/bpf.h`: the kernel authors already left us a gift called **`__BPF_FUNC_MAPPER(FN)`**—a master list that invokes whatever macro `FN(name)` you hand it across every single classic helper (`unspec`, `map_lookup_elem`, `map_update_elem`, …, `ktime_get_ns`, …)!
+
+::: {.aside}
+**`##` and `#` in C macros**  
+Inside a `#define`, `##` (*token pasting*) glues two identifiers together (`BPF_FUNC_##name` becomes the enum constant `BPF_FUNC_ktime_get_ns`), while `#` (*stringification*) turns an identifier into a quoted string literal (`#name` becomes `"ktime_get_ns"`).
+:::
+
+This classic C pattern is called an **X-macro**. In just four lines—the exact same trick sitting at line 10 of `kernel/bpf/disasm.c`—we expand the kernel’s master list into a complete string lookup table automatically:
+
+```{.c snippet="code/ch05/tiny_disasm.c" region="helper-xmacro" location="code/ch05/tiny_disasm.c" note="Four lines of X-macro magic populate all 200+ Linux helper names from <linux/bpf.h>"}
+```
+
+---
+
+## 5.3 Walking the Instruction Stream (`pc += 1` vs. `pc += 2`)
+
+Now we are ready to write the main disassembly loop `disasm_program(insns, count)`.
+
+Pay close attention to the loop variable `pc` (our slot index from `0` to `count - 1`). Notice why we write `while (pc < count)` instead of a blind `for (pc = 0; pc < count; pc++)`:
+
+* **Every standard 8-byte instruction** advances **`pc += 1`**.
+* **The two-slot 16-byte `LD_IMM64` instruction** (`in->code == (BPF_LD | BPF_DW | BPF_IMM)`) consumes *both* `insns[pc]` and `insns[pc + 1]`, advancing **`pc += 2`**!
+* **Defensive bounds check**: What if someone hands our disassembler a corrupted or truncated array whose final slot is `0x18` (`LD_IMM64`) without a companion slot after it? Checking `if (pc + 1 >= count)` *before* reading `insns[pc + 1]` prevents an out-of-bounds memory read!
+
+```{.c snippet="code/ch05/tiny_disasm.c" region="disasm-loop" location="code/ch05/tiny_disasm.c · disasm_program()" note="Full table-driven disassembler loop handling 1-slot classes and 2-slot LD_IMM64"}
+```
+
+::: {.aside}
+**`printf`'s `%+d` format trick**  
+Notice `%+d` in `*(%s *)(r%u %+d)` and `goto pc%+d`. Adding `+` to `%d` tells C’s `printf` to *always* print a sign (`-8` for negative numbers, `+4` or `+0` for non-negative numbers)—matching Linux’s Verifier output automatically!
+:::
+
+Notice one small quality-of-life touch we added on jump lines (`goto pc%+d  [-> %ld]`): in addition to printing Linux’s relative offset (`goto pc+4`), we also compute `target = pc + 1 + in->off` and print `[-> 9]` right beside it so you never have to count lines on your screen!
+
+---
+
+## 5.4 Taking Our Tools for a Spin
+
+Let’s test both tools together inside `main()` of `code/ch05/tiny_disasm.c`! Using our new `bpf_insn_macros.h` macros, we assemble a miniature 10-instruction program that exercises every single capability from Chapters 3 and 4:
+
+1. Stashes input `ctx` (`R1`) into callee-saved locker `R6` (`r6 = r1`);
+2. Calls kernel helper `BPF_FUNC_ktime_get_ns` (`#5`) to read the monotonic nanosecond clock into `R0`;
+3. Spills `R0` onto the 512-byte stack at `fp - 8` (`*(u64 *)(r10 -8) = r0`);
+4. Reads a 32-bit length field at `[R6 + 0]` into `R7`, and uses a 32-bit branch (`BPF_JMP32_IMM`) to jump straight to slot `9` if `w7 == 0`;
+5. Otherwise loads a full 64-bit constant (`0x0123456789abcdef`) via `BPF_LD_IMM64` (occupying slots `5` and `6`!), adds it to `R0`, skips slot `9`, and exits!
+
+```{.c snippet="code/ch05/tiny_disasm.c" region="demo-program" location="code/ch05/tiny_disasm.c · main()" note="Ten macro lines expand cleanly into eleven 8-byte struct bpf_insn slots"}
+```
+
+Compile and run `make -C code/ch05 run` (no `sudo` required):
+
+```text
+=== Crafting eBPF Ch05: A Tiny Table-Driven Disassembler ===
+
+Program occupies 11 8-byte slots (88 bytes total):
+
+Slot  Raw Little-Endian Bytes    Op   Verifier-Style Assembly
+----  -----------------------    --   --------------------------------------
+  0:  bf 16 00 00 00 00 00 00    (bf) r6 = r1
+  1:  85 00 00 00 05 00 00 00    (85) call bpf_ktime_get_ns#5
+  2:  7b 0a f8 ff 00 00 00 00    (7b) *(u64 *)(r10 -8) = r0
+  3:  61 67 00 00 00 00 00 00    (61) r7 = *(u32 *)(r6 +0)
+  4:  16 07 04 00 00 00 00 00    (16) if w7 == 0x0 goto pc+4  [-> 9]
+  5:  18 02 00 00 ef cd ab 89    (18) r2 = 0x123456789abcdef ll
+ +1:  00 00 00 00 67 45 23 01         ; companion slot 6 (upper 32 bits)
+  7:  0f 20 00 00 00 00 00 00    (0f) r0 += r2
+  8:  05 00 01 00 00 00 00 00    (05) goto pc+1  [-> 10]
+  9:  b7 00 00 00 00 00 00 00    (b7) r0 = 0
+ 10:  95 00 00 00 00 00 00 00    (95) exit
+```
+
+Look at slot `4`: `4 + 1 + 4 = 9` (`[-> 9]`), jumping right over the two-slot `LD_IMM64` at slots `5..6`, the addition at slot `7`, and the unconditional jump at slot `8`! And look at how slot numbering steps `4:` → `5:` (+ companion `+1:`) → `7:`, matching real Verifier transcripts down to the punctuation.
+
+::: {.kernel-mirror}
+[Kernel Mirror · `kernel/bpf/disasm.c` & `include/linux/filter.h`]{.kernel-mirror-title}
+
+Pause and celebrate a genuine milestone: if you open **`kernel/bpf/disasm.c`** in the Linux 6.x source tree right now (~385 lines total), **you already understand almost the entire file!**
+
+* `bpf_alu_string[16]`, `bpf_jmp_string[16]`, `bpf_ldst_string[]`, and `__BPF_FUNC_MAPPER` sit at the top of `kernel/bpf/disasm.c` in the exact shape you just wrote.
+* `print_bpf_insn()` is the exact function `kernel/bpf/verifier.c` calls whenever it prints `(b7) r0 = 42` into your `log_buf`! The only extra branches inside the real `print_bpf_insn()` format later extensions we haven’t added yet (atomic instructions, BPF-to-BPF subprogram calls, and redacting raw kernel pointers when `allow_ptr_leaks` is false).
+:::
+
+---
+
+::: {.challenges-box}
+## Challenges
+
+1. **Test the truncated `LD_IMM64` guard**: In `code/ch05/tiny_disasm.c`, create a 1-element array `struct bpf_insn broken[] = { { .code = BPF_LD | BPF_DW | BPF_IMM, .dst_reg = BPF_REG_0 } };` and pass `(broken, 1)` to `disasm_program()`. Verify that our `pc + 1 >= count` guard catches the missing companion slot cleanly instead of reading garbage memory past the end of `broken[]`.
+2. **Teach `tiny_disasm` endianness swaps (`BPF_END`)**: Check `BPF_END` (`0xd4` = `le`, `0xdc` = `be`, `0xd7` = `bswap`) in Appendix I (Section A1.3). Add a `BPF_ENDIAN(TYPE, DST, BITS)` builder macro to `bpf_insn_macros.h` (for example, `BPF_ENDIAN(BPF_TO_BE, BPF_REG_3, 16)` to convert a 16-bit TCP port to network big-endian byte order), and add an `op == BPF_END` branch in `tiny_disasm.c` that prints `r3 = be16 r3`!
+3. **Why does `kernel/bpf/disasm.c` redact `LD_IMM64` pointers?**: Inside the real `kernel/bpf/disasm.c`, when `print_bpf_insn()` formats a two-slot `LD_IMM64` holding a kernel Map pointer and `allow_ptr_leaks` is `false`, it forcibly prints `0x0` instead of the 64-bit value! Why must the Linux kernel hide its own 64-bit memory addresses from ordinary logs? *(Hint: look up **KASLR**—Kernel Address Space Layout Randomization.)*
+:::
+
+::: {.design-note}
+[Design & Research Note]{.design-note-kicker}
+
+## Why the Kernel Carries a Disassembler—and the Secret “Second Program”
+
+Think for a second about how unusual `kernel/bpf/disasm.c` is.
+
+If you browse the core execution engine of Linux on x86-64 or ARM64, the kernel runs binary machine code—it certainly does not compile an x86-64 text disassembler into Ring 0 by default! Why did Linux’s maintainers put a human-readable eBPF disassembler directly inside `kernel/bpf/`?
+
+Two deep architectural reasons explain why—and the second one regularly surprises even experienced eBPF users.
+
+### 1. Verification errors happen at the bytecode level, not the C level
+
+When GCC or Clang rejects a buggy C program with a type error, the compiler has your full C syntax tree in User Space and points straight at line 42 of `prog.c`.
+
+When Linux’s in-kernel Verifier rejects an eBPF program, **the kernel does not have your C compiler**. By the time bytecode reaches `sys_bpf()`, Clang’s optimizer may have rearranged branches, merged two variables into one register, or spilled a pointer onto `r10 - 16`. Without `kernel/bpf/disasm.c` printing the exact bytecode instruction alongside every abstract register state (`4: (16) if w7 == 0x0 goto pc+4`), debugging a Verifier rejection would mean counting byte offsets inside raw hex dumps!
+
+### 2. The bytecode running in Ring 0 is *not* the bytecode you loaded!
+
+Here is the twist that matters enormously whenever you read kernel source code or do eBPF systems research.
+
+Suppose you assemble a 10-instruction eBPF program, hand it to `BPF_PROG_LOAD`, and get back `prog_fd = 3`. If you then ask the Linux kernel to hand back the eBPF bytecode of `prog_fd = 3` (which Linux’s `bpftool` command calls **`bpftool prog dump xlated`**, short for *translated*), **you will often get back 18 or 25 instructions instead of the 10 instructions you submitted!**
+
+Why did your program grow inside the kernel? Because, as we previewed at Stop 4 of Chapter 2, **the Verifier secretly rewrites your bytecode after proving it safe**:
+
+* Virtual packet or context field reads (`*(u32 *)(r6 + 0)`) get expanded into multi-instruction sequences reading real, deeply nested Linux kernel structs;
+* Map lookups on simple arrays (`call bpf_map_lookup_elem#1`) often get **inlined** directly into pointer arithmetic—deleting the `call` instruction completely!
+* Extra bit-masking instructions get injected around pointer arithmetic to block CPU speculative-execution side channels (Spectre v1);
+* If constant blinding is enabled (recall Chapter 4’s Research Note!), immediate constants get split into random `XOR` pairs.
+
+::: {.inline-aside}
+**Aside · Code sharing between Ring 0 and `bpftool`**: Because developers desperately need to inspect that post-Verifier *translated* (`xlated`) bytecode, Linux’s user-space `bpftool` utility literally compiles and links the kernel’s own `kernel/bpf/disasm.c` file so user space and Ring 0 print identical assembly!
+:::
+
+For researchers, this “two-program” reality—**pre-Verifier bytecode** (what user space submitted) versus **post-Verifier `xlated` bytecode** (what the kernel actually hands to the JIT compiler)—creates both pitfalls and opportunities:
+
+* **Benchmarking & Superoptimization (*K2*, *Merlin*)**: Optimizing pre-Verifier bytecode without accounting for how `verifier.c` will later rewrite or inline instructions can produce misleading speedups—a shorter input program might trigger a *longer* Verifier rewrite!
+* **Differential Testing & Formal Verification**: Modern kernel fuzzers and verification tools frequently compare three distinct artifacts for semantic equivalence: (1) the original submitted bytecode, (2) the Verifier-rewritten `xlated` bytecode, and (3) the final native machine code (`bpftool prog dump jited`). Any disagreement among the three is a high-priority kernel bug!
+
+---
+
+Take a breath and look back at how far we have climbed in **Part I**. Five chapters ago, `kernel/bpf/` was a black box and `b7 00 00 00 2a 00 00 00` was opaque hex. Today you know the seven stops across the syscall border, every register and stack byte of the virtual CPU, every bitfield of `struct bpf_insn` (plus your living RFC 9669 desk card in Appendix I), and you have built your own kernel-compatible instruction macros and disassembler!
+
+In **Part II (*Speaking Raw eBPF to Ring 0*)**, starting with **Chapter 6 (*How `sys_bpf()` Actually Works*)**, we take our macros and disassembler across the border into the live Linux kernel—exploring capabilities, anonymous-inode file descriptors, `bpffs` pinning, Verifier arguments, Maps, RCU, ring buffers, and real event hooks with zero hidden magic.
+:::

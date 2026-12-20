@@ -2,6 +2,7 @@ code/ch01/knock_bpf
 code/ch02/survey_territory
 code/ch03/toy_cpu
 code/ch04/decode_insn
+code/ch05/tiny_disasm
 *.o
 _book/
 .quarto/

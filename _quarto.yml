@@ -19,6 +19,9 @@ book:
         - book/part1-welcome/03-a-tiny-virtual-cpu.qmd
         - book/part1-welcome/04-inside-a-64-bit-instruction.qmd
         - book/part1-welcome/05-reading-bytecode-a-tiny-disassembler.qmd
+    - part: "II. Speaking Raw eBPF"
+      chapters:
+        - book/part2-raw-ebpf/06-how-sys-bpf-actually-works.qmd
     - part: "Backmatter"
       chapters:
         - book/appendix/a1-isa-quick-reference.qmd

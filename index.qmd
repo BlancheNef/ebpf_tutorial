@@ -46,6 +46,7 @@ make -C code/ch02 run
 make -C code/ch03 run
 make -C code/ch04 run
 make -C code/ch05 run
+make -C code/ch06 run
 ```
 
 ---
@@ -69,9 +70,9 @@ make -C code/ch05 run
 
 ### II. Speaking Raw eBPF to Ring 0
 
-6. **How `sys_bpf()` Actually Works** *(next)* — Tracing `BPF_PROG_LOAD` inside the kernel: `union bpf_attr` forward/backward compatibility (`bpf_check_uarg_tail_zero`), fine-grained capabilities (`CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`), how Linux wraps kernel objects behind `anon_inode` file descriptors, and pinning objects in `bpffs`.  
-   *Kernel Mirror*: `kernel/bpf/syscall.c`, `kernel/bpf/inode.c` · *Design & Research Note*: **Capabilities and the Unprivileged eBPF Tragedy**
-7. **Running & Benchmarking in Ring 0 (`BPF_PROG_TEST_RUN`)** — Executing multi-instruction ALU, branching, and stack programs inside the live kernel without attaching to production traffic; feeding synthetic packets/contexts and measuring per-run nanosecond execution time.  
+6. **[How `sys_bpf()` Actually Works](book/part2-raw-ebpf/06-how-sys-bpf-actually-works.qmd)** — Tracing `BPF_PROG_LOAD` inside the kernel: `union bpf_attr` version compatibility (`bpf_check_uarg_tail_zero`), Linux capabilities (`CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`), `anon_inode` file descriptors, reference counting (`refcnt`), and pinning in `bpffs` (`code/ch06/explore_sys_bpf.c`).  
+   *Kernel Mirror*: `kernel/bpf/syscall.c`, `kernel/bpf/inode.c` · *Design & Research Note*: **Capabilities, `bpf_token`, and the Rise and Fall of Unprivileged eBPF**
+7. **Running & Benchmarking in Ring 0 (`BPF_PROG_TEST_RUN`)** *(next)* — Executing multi-instruction ALU, branching, and stack programs inside the live kernel without attaching to production traffic; feeding synthetic packets/contexts and measuring per-run nanosecond execution time.  
    *Kernel Mirror*: `net/bpf/test_run.c` · *Design & Research Note*: **Testing In-Kernel Code Safely from User Space**
 8. **First Conversations with the Verifier** — Reading `log_level = 2` verifier transcripts without intimidation: feeding tiny 4-line programs with deliberate mistakes (uninitialized registers, stack out-of-bounds, division edge cases, infinite loops) and watching how the Verifier explains each rejection.  
    *Kernel Mirror*: `kernel/bpf/verifier.c` (`print_verifier_state`) · *Design & Research Note*: **Diagnostics for Static Analyzers**

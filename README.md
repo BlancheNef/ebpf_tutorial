@@ -30,7 +30,8 @@ ebpf_learning/
 │   ├── ch02/                          # Ch 2: Live kernel territory surveyor (survey_territory.c)
 │   ├── ch03/                          # Ch 3: Virtual CPU register & 512B stack model (toy_cpu.c)
 │   ├── ch04/                          # Ch 4: 64-bit struct bpf_insn byte decoder (decode_insn.c)
-│   └── ch05/                          # Ch 5: Builder macros & disassembler (tiny_disasm.c)
+│   ├── ch05/                          # Ch 5: Builder macros & disassembler (tiny_disasm.c)
+│   └── ch06/                          # Ch 6: sys_bpf() gates, capabilities, FDs & pinning (explore_sys_bpf.c)
 ├── filters/
 │   └── snippet.lua                    # Build-time source-synced C snippet extractor
 └── theme/                             # Bundled Libertine / Biolinum / JetBrains Mono & SCSS
@@ -46,6 +47,7 @@ make -C code/ch02 run
 make -C code/ch03 run
 make -C code/ch04 run
 make -C code/ch05 run
+make -C code/ch06 run
 ```
 
 Render the Quarto HTML book into `_book/`:

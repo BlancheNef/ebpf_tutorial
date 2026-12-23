@@ -1,0 +1,241 @@
+---
+title: "6. How sys_bpf() Actually Works"
+subtitle: "Part II · Speaking Raw eBPF"
+---
+
+::: {.epigraph}
+“Everything is a file descriptor—or wishes it were one.”
+
+[— Unix Systems Proverb]{.epigraph-author}
+:::
+
+Welcome to **Part II**. In Part I, we stayed safely in User Space: we learned the 11 virtual registers, the 512-byte stack, the 8-byte instruction format, and built our own instruction macros and disassembler.
+
+Now it is time to cross the border into the live Linux kernel.
+
+Back in Chapter 1, we called `syscall(__NR_bpf, BPF_PROG_LOAD, &attr, sizeof(attr))` once just to see if the kernel was listening. Today we slow down and walk through **what actually happens inside `kernel/bpf/syscall.c`** when you call `sys_bpf()`. Along the way, we will answer four practical questions that every eBPF systems programmer needs to understand:
+
+1. **Why does `bpf()` pass `sizeof(attr)` when one `union` handles dozens of commands?** (How old programs keep working on new kernels, and how new programs fail safely on old kernels.)
+2. **Which exact permissions do you need?** (Why modern Linux split `root` into smaller permission bits like `CAP_BPF`, `CAP_PERFMON`, and `CAP_NET_ADMIN`.)
+3. **What is that integer `prog_fd = 3` that comes back?** (How Linux wraps an in-memory eBPF program inside an *anonymous inode* file descriptor.)
+4. **Why does your eBPF program vanish the moment your C loader exits—and how do you keep it alive?** (Reference counting and *pinning* inside `/sys/fs/bpf`.)
+
+---
+
+## 6.1 One System Call, Many Commands (`union bpf_attr`)
+
+Linux has more than 450 system calls (`read`, `write`, `openat`, `mmap`, and so on). Instead of adding twenty separate system calls for eBPF (`bpf_create_map`, `bpf_load_prog`, `bpf_pin_obj`, …), Linux routes almost every eBPF action through **one single system call**:
+
+```c
+int bpf(int cmd, union bpf_attr *attr, unsigned int size);
+```
+
+Look at those three arguments:
+
+* **`cmd`** chooses *which action* you want—such as `BPF_PROG_LOAD` (load bytecode), `BPF_MAP_CREATE` (create a shared data table), `BPF_OBJ_PIN` (save an object to a path), or `BPF_OBJ_GET_INFO_BY_FD` (ask the kernel for details about a loaded object).
+* **`attr`** points to a large C `union` (`union bpf_attr` in `<linux/bpf.h>`). Recall that in C, all members inside a `union` share the same block of memory—each command simply uses its own struct layout inside `union bpf_attr`.
+* **`size`** tells the kernel how many bytes your `union bpf_attr` occupies in User Space.
+
+Wait a second. Why does the kernel need `size`? Can’t the kernel just compute `sizeof(union bpf_attr)` itself?
+
+### How `size` solves the kernel version problem
+
+Think about what happens over ten years of Linux releases. Back in Linux 3.18 (2014), `union bpf_attr` was only 48 bytes long. Over the years, kernel developers added new features—program names, BTF type IDs, cryptographic signatures—growing `union bpf_attr` to **168 bytes** in recent kernels!
+
+Passing `size` lets Linux handle **both** version mismatches cleanly (Gate 1 and Gate 2 in Figure 6.1):
+
+::: {.book-figure}
+![](../assets/ebpf-sys-bpf-lifecycle.svg)
+
+[Figure 6.1 — Inside `kernel/bpf/syscall.c`: the three entry checks inside `__sys_bpf()` (top) and how reference counting (`refcnt`) controls how long a `struct bpf_prog` lives in kernel RAM (bottom).]{.figure-caption}
+:::
+
+* **Case 1: An old binary running on a newer kernel (*backward compatibility*)**.  
+  Suppose a monitoring tool compiled in 2019 passes `size = 112` to today’s kernel (where `sizeof(union bpf_attr)` is `168`). Inside `__sys_bpf()`, the kernel first clears its own 168-byte `attr` to all zeros (`memset(&attr, 0, 168)`), then copies only the `112` bytes from User Space. All newer fields added after 2019 remain `0` (meaning “use default behavior”), so the old binary works without recompiling!
+* **Case 2: A new binary running on an older kernel (*forward compatibility*)**.  
+  Now reverse it: suppose you compile a program using brand-new 2026 headers (`size = 168`), then run that binary on an older server whose kernel only knows the first `144` bytes of `union bpf_attr`!
+  * If you cleared `attr` with `memset(&attr, 0, sizeof(attr))` and **did not use any new 2026 fields**, then bytes `144..167` are all `0`. The older kernel checks those extra 24 tail bytes inside **`bpf_check_uarg_tail_zero()`**, sees they are all zero, and safely runs your command!
+  * What if you *did* set a non-zero value inside bytes `144..167`—asking for a new 2026 feature that the older kernel has never heard of? If the older kernel silently ignored bytes `144..167`, your program would think the feature was active when it was not! Instead, `bpf_check_uarg_tail_zero()` spots the non-zero byte in the tail and immediately fails with **`E2BIG`** (*“You requested an unknown field!”*).
+
+::: {.aside}
+**Always `memset` `bpf_attr` to zero!**  
+Because the kernel checks that every unused field and padding byte inside `union bpf_attr` is `0`, leaving uninitialized stack garbage in `union bpf_attr` is the #1 cause of mysterious `EINVAL` or `E2BIG` errors when calling `sys_bpf()` by hand.
+:::
+
+Best of all, inside `kernel/bpf/syscall.c`, `bpf_check_uarg_tail_zero()` runs on the **very first line of `__sys_bpf()`**—even before permission checks! That means we can test it as an ordinary user without `sudo`:
+
+```{.c snippet="code/ch06/explore_sys_bpf.c" region="test-tail-zero" location="code/ch06/explore_sys_bpf.c · demo_uarg_tail_zero()" note="Pass 32 extra bytes past union bpf_attr to trigger bpf_check_uarg_tail_zero() live"}
+```
+
+---
+
+## 6.2 Gate 3: Linux Capabilities (`CAP_BPF` and Friends)
+
+After checking `bpf_attr`’s size and copying it safely into kernel RAM, the kernel checks whether your process has permission to run the command (Gate 3 in Figure 6.1).
+
+In early Unix systems from the 1970s, permissions were all-or-nothing: either you were a normal user (`uid != 0`) with limited power, or you were the superuser **`root` (`uid == 0`)** who could do anything on the machine.
+
+Giving full `root` access to every monitoring agent or network service is dangerous—if that service has a bug, an attacker owns the whole server. So modern Linux splits `root`’s powers into about 41 separate permission bits called **capabilities** (defined in `<linux/capability.h>`). Every running process carries a 64-bit integer mask named **`CapEff`** (*effective capabilities*), where each bit `1` grants one specific power.
+
+Until Linux 5.8 (released in 2020), loading most eBPF programs required **`CAP_SYS_ADMIN` (bit 21)**—a broad admin capability almost as powerful as full `root`. Linux 5.8 introduced a cleaner, smaller set of keys specifically for eBPF:
+
+| Capability Bit | Bit Number | What Power It Grants |
+| :--- | :--- | :--- |
+| **`CAP_BPF`** | `39` | Base key: create Maps and load basic verified eBPF programs |
+| **`CAP_PERFMON`** | `38` | Tracing key (paired with `CAP_BPF`): attach probes and read kernel memory |
+| **`CAP_NET_ADMIN`** | `12` | Networking key (paired with `CAP_BPF`): attach XDP, TC, and packet filters |
+| **`CAP_SYS_ADMIN`** | `21` | Broad legacy admin key (still accepted for backward compatibility) |
+
+You can read your own process’s live 64-bit `CapEff` mask straight out of `/proc/self/status` in fifteen lines of plain C:
+
+```{.c snippet="code/ch06/explore_sys_bpf.c" region="check-caps" location="code/ch06/explore_sys_bpf.c · read_effective_caps()" note="Read the current process's 64-bit CapEff bitmask from /proc/self/status"}
+```
+
+---
+
+## 6.3 What Sits Behind `prog_fd = 3`? (`anon_inode` & `refcnt`)
+
+Suppose your process holds `CAP_BPF`, your bytecode passes the Verifier and JIT compiler, and `sys_bpf(BPF_PROG_LOAD, ...)` returns **`3`**.
+
+We already know `3` is a **file descriptor**—the same kind of small integer returned when you open a file with `open("/etc/hosts", O_RDONLY)`. Wait: when you open `/etc/hosts`, file descriptor `3` points to a real file stored on your disk. Where is your loaded eBPF program stored?
+
+### 6.3.1 An `inode` without a disk file (`anon_inode:bpf-prog`)
+
+Inside the Linux kernel’s filesystem layer, every open file points to an internal metadata record called an **`inode`** (short for *index node*).
+
+Your verified `struct bpf_prog` lives purely in **kernel RAM**—it has no file on your SSD. Yet wrapping it inside a file descriptor gives Linux huge practical benefits for free: user programs can pass that integer FD to other commands (`BPF_PROG_TEST_RUN`, `BPF_OBJ_GET_INFO_BY_FD`), share it with another process over a Unix socket, and let the kernel clean it up automatically if the process crashes!
+
+To create a file descriptor without a real disk file, `bpf_prog_load()` calls a Linux helper named `anon_inode_getfd("bpf-prog", ...)`. That attaches your `struct bpf_prog` to a shared **anonymous inode**—an internal kernel placeholder whose name shows up under `/proc/self/fd/3` literally as **`anon_inode:bpf-prog`** (similarly, eBPF Maps show up as `anon_inode:bpf-map`).
+
+### 6.3.2 Reference counting (`refcnt`): Why programs disappear on exit!
+
+Now look at the bottom half of Figure 6.1. This single rule explains one of the biggest surprises newcomers hit when writing raw eBPF tools:
+
+**Every eBPF program and Map in kernel RAM carries an atomic integer counter called a *reference count* (`refcnt`), tracking how many handles currently point to it.**
+
+Trace `refcnt` step by step:
+
+1. Right when `BPF_PROG_LOAD` creates your `struct bpf_prog` and hands back `prog_fd = 3`, **`refcnt` is `1`** (held by open file descriptor `3` in your process).
+2. If you attach that program to a live network socket or create an active hook (`bpf_link`), that hook grabs a second reference—bumping **`refcnt` to `2`**.
+3. Whenever you call `close(3)`—**or whenever your C program returns from `main()`**, causing Linux to automatically close all of your process’s open file descriptors!—the kernel subtracts `1` from `refcnt`.
+4. **The instant `refcnt` drops to `0`, the kernel frees `struct bpf_prog` and erases its JIT machine code from RAM!**
+
+Think about what happens if your program loads an eBPF object, does *not* attach or save it anywhere else, and exits `main()`: `prog_fd` closes automatically, `refcnt` drops from `1` to `0`, and your program vanishes!
+
+---
+
+## 6.4 Outliving Your Process: Pinning in `bpffs` (`/sys/fs/bpf`)
+
+How do real command-line tools (like `bpftool` or a startup script) load an eBPF program or Map, exit back to the terminal, and leave that object running in the kernel—or let a *second*, completely separate dashboard program open that same Map ten minutes later?
+
+Look at **Box 2** at the bottom center of Figure 6.1: **Pinning (`BPF_OBJ_PIN`)**.
+
+::: {.aside}
+**Another playful hex magic number: `0xcafe4a11`**  
+In Chapter 2 we saw `BTF_MAGIC = 0xeB9F` (“eBPF”). Open `/usr/include/linux/magic.h` and look up `BPF_FS_MAGIC`: it is **`0xcafe4a11`**—which reads **“cafe 4 all”**!
+:::
+
+Linux includes a tiny, RAM-only virtual filesystem called **`bpffs`** (implemented in `kernel/bpf/inode.c` and normally mounted at **`/sys/fs/bpf`**):
+
+1. While holding `prog_fd = 3` (`refcnt = 1`), your loader calls `sys_bpf(BPF_OBJ_PIN, ...)` with a path inside `bpffs`, such as `"/sys/fs/bpf/my_prog"`.
+2. `bpffs` creates a visible directory entry at `/sys/fs/bpf/my_prog` pointing straight to your in-kernel `struct bpf_prog`, adding `+1` to `refcnt` (**`refcnt` is now `2`**).
+3. Now your loader calls `close(3)` and exits! `refcnt` drops from `2` to **`1`**—because the pinned file in `/sys/fs/bpf/my_prog` is still holding onto it, **your eBPF program stays alive in Ring 0**!
+4. Later, any authorized process can call `sys_bpf(BPF_OBJ_GET, ...)` on `"/sys/fs/bpf/my_prog"` to obtain a brand-new file descriptor pointing to that exact same kernel object. When you finally want to destroy it, removing the pin with `unlink("/sys/fs/bpf/my_prog")` (or `rm /sys/fs/bpf/my_prog`) drops the last reference so `refcnt` hits `0`.
+
+---
+
+## 6.5 Hands-On: Inspecting FDs, Kernel Info, and Pinning
+
+Let’s put all four pieces together in `code/ch06/explore_sys_bpf.c` (reusing our Chapter 5 macros from `../ch05/bpf_insn_macros.h`!).
+
+In `demo_fd_info_and_pinning()`, once `BPF_PROG_LOAD` returns `prog_fd`, we do three things:
+
+1. Call `readlink("/proc/self/fd/<prog_fd>", ...)` to see `anon_inode:bpf-prog` live;
+2. Call `sys_bpf(BPF_OBJ_GET_INFO_BY_FD, ...)` to ask the kernel for our program’s system-wide `id`, `name`, post-Verifier `xlated_prog_len` (16 bytes), and native `jited_prog_len` (how many bytes of real x86-64 CPU machine code the JIT emitted!);
+3. Check whether `/sys/fs/bpf` is mounted as `bpffs` (`0xcafe4a11`). If mounted, we pin our program, **close the original `prog_fd` completely**, and reopen it from `/sys/fs/bpf/ch06_probe_pin` via `BPF_OBJ_GET`!
+
+```{.c snippet="code/ch06/explore_sys_bpf.c" region="inspect-fd-and-pin" location="code/ch06/explore_sys_bpf.c · demo_fd_info_and_pinning()" note="Inspect anon_inode:bpf-prog, query bpf_prog_info, and test BPF_OBJ_PIN / BPF_OBJ_GET"}
+```
+
+First run `make -C code/ch06 run` as an ordinary user:
+
+```text
+=== Crafting eBPF Ch06: How sys_bpf() Actually Works ===
+
+[1] Current Process Effective Capabilities (CapEff = 0x0000000000000000):
+    CAP_BPF       (bit 39) = 0
+    CAP_PERFMON   (bit 38) = 0
+    CAP_NET_ADMIN (bit 12) = 0
+    CAP_SYS_ADMIN (bit 21) = 0
+
+[2] Testing union bpf_attr Version Compatibility (extra +32 bytes):
+    Case A (zeroed tail)   : passed tail check -> stopped later at EPERM (capability gate) (errno=1)
+    Case B (non-zero tail) : rejected immediately with E2BIG (errno=7: Argument list too long)
+
+[3] Live FD & Pinning Demo skipped (needs CAP_BPF; run with `sudo`).
+```
+
+Look how clean `[2]` is: even without `sudo`, our zero-padded future struct passed right through Gate 1 (`bpf_check_uarg_tail_zero`) and only stopped at Gate 3 (`EPERM`), whereas putting a single `0x01` byte in the unknown tail triggered `E2BIG` at Gate 1!
+
+When you run `sudo ./code/ch06/explore_sys_bpf` (and after `sudo mount -t bpf bpf /sys/fs/bpf` if your system hasn’t mounted `bpffs` yet), Gates 1–3 open up: `[1]` shows `CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`, and `CAP_SYS_ADMIN` all set to `1`; `[3]` reveals `fd = 3 -> anon_inode:bpf-prog` alongside the exact x86-64 JIT code size; and `[4]` proves the program survives `close(prog_fd)` via its `/sys/fs/bpf` pin!
+
+::: {.kernel-mirror}
+[Kernel Mirror · `kernel/bpf/syscall.c` & `kernel/bpf/inode.c`]{.kernel-mirror-title}
+
+Here are the exact functions inside Linux 6.x that ran our experiment:
+
+* **`__sys_bpf()`** (`kernel/bpf/syscall.c`): Calls `bpf_check_uarg_tail_zero()`, zero-fills its stack `union bpf_attr`, copies `size` bytes via `copy_from_bpfptr()`, and switches on `cmd`.
+* **`bpf_prog_load()` → `bpf_prog_new_fd()`** (`kernel/bpf/syscall.c`): Initializes `atomic64_set(&prog->aux->refcnt, 1)` and wraps `prog` in an anonymous inode via `anon_inode_getfd("bpf-prog", &bpf_prog_fops, prog, O_RDWR | O_CLOEXEC)`. When the last reference drops in `bpf_prog_put()`, the kernel schedules `struct bpf_prog` for cleanup.
+* **`bpf_obj_pin_user()` & `bpf_obj_get_user()`** (`kernel/bpf/inode.c`): Implement `BPF_OBJ_PIN` and `BPF_OBJ_GET` inside the `bpffs` virtual filesystem (`BPF_FS_MAGIC = 0xcafe4a11`), incrementing `refcnt` when pinned and decrementing it when `unlink`ed.
+:::
+
+---
+
+::: {.challenges-box}
+## Challenges
+
+1. **Trigger `CHECK_ATTR` inside `sizeof(union bpf_attr)`**: In `demo_uarg_tail_zero()`, instead of adding 32 extra bytes *past* `union bpf_attr`, pass normal `sizeof(union bpf_attr)`—but write `0xff` into the last byte of `union bpf_attr` (`((uint8_t *)&attr)[sizeof(attr) - 1] = 0xff;`). Run `make -C code/ch06 run` (and again with `sudo`). Does the kernel return `E2BIG` or **`EINVAL`**? Check `CHECK_ATTR(BPF_PROG_LOAD)` in `kernel/bpf/syscall.c` to see why!
+2. **Test `CAP_BPF` and inspect native JIT size**: If you have `sudo`, run `sudo ./code/ch06/explore_sys_bpf`, note the x86-64 `jited_prog_len` printed in `[3]`, and explain why a 16-byte eBPF program turns into slightly more than 16 bytes of x86-64 machine code! *(Hint: every C-callable x86-64 function needs a small entry setup—called a “prologue”—and an exit `ret` instruction.)*
+3. **Mount `bpffs` and watch a pin in the shell**: If `/sys/fs/bpf` is not mounted yet on your machine, run `sudo mount -t bpf bpf /sys/fs/bpf`. Temporarily comment out the final `unlink(pin_path);` line in `explore_sys_bpf.c`, recompile, and run `sudo ./code/ch06/explore_sys_bpf`. After the C program exits, run `ls -l /sys/fs/bpf/`—is `ch06_probe_pin` still sitting there keeping your eBPF program alive in Ring 0? (Remember to `sudo rm /sys/fs/bpf/ch06_probe_pin` when finished!)
+:::
+
+::: {.design-note}
+[Design & Research Note]{.design-note-kicker}
+
+## Capabilities, `bpf_token`, and the Rise and Fall of Unprivileged eBPF
+
+Why did our ordinary user run hit `EPERM` at Gate 3—even for a harmless two-line `BPF_PROG_TYPE_SOCKET_FILTER` program that only returns `7`?
+
+If you read Linux kernel mailing-list posts from 2015, that was **not** the original plan! Tracing why Linux changed its mind reveals a major lesson in operating-system security research.
+
+### The 2015 dream: Safe Ring 0 sandboxes for everyone
+
+When eBPF matured around Linux 4.4 (2015–2016), kernel developers had an ambitious goal: let **ordinary, unprivileged user applications** load two safe kinds of eBPF programs (`BPF_PROG_TYPE_SOCKET_FILTER` for filtering their own network sockets, and `BPF_PROG_TYPE_CGROUP_SKB`) along with basic Maps—no `root` and no special capabilities needed!
+
+On paper, the reasoning sounded logical. After all, web browsers run untrusted JavaScript and WebAssembly from strangers all day long using a verifier and a JIT. Since Linux’s Verifier mathematically checks every memory access before running a single instruction, why shouldn’t any ordinary user run verified bytecode inside Ring 0 too?
+
+### Two hard lessons: Verifier bugs and CPU speculative execution
+
+Between 2017 and 2021, two hard problems ended that plan:
+
+1. **Zero margin for Verifier bugs**: In a web browser, a bug in the WebAssembly verifier is still locked inside a low-privilege Ring 3 sandbox process. Inside Ring 0, **every single range-tracking mistake in `kernel/bpf/verifier.c` became an instant root-privilege exploit**—and because unprivileged eBPF was open to everyone, *any* guest account or compromised container on the machine could trigger it!
+2. **Spectre and CPU speculative execution (2018+)**: Even worse, researchers discovered **Spectre** (Kocher et al., IEEE S&P ’19). Modern CPUs run fast by *guessing* which direction an `if (index < array_size)` branch will go (**speculative execution**) and executing a few dozen instructions ahead before checking whether the guess was right. If the guess was wrong, the CPU throws away the register results—**but leaves traces behind in the CPU’s hardware data cache**! Attackers showed that an **architecturally 100% safe, Verifier-approved** unprivileged eBPF program could deliberately mis-train the CPU branch predictor in a loop, speculatively read secret kernel passwords into CPU cache lines, and measure nanosecond cache timings to steal arbitrary kernel memory!
+
+Linux’s maintainers added clever defenses inside `verifier.c` (such as automatic bit-masking on pointer arithmetic and constant blinding), but new hardware side-channel variants kept appearing (Spectre-BHB, Straight-Line Speculation). By 2021–2022, almost every major Linux distribution flipped `kernel.unprivileged_bpf_disabled` to **`2`**, closing `sys_bpf()` to unprivileged users by default.
+
+::: {.inline-aside}
+**Aside · What about `seccomp-bpf` in Chrome and Docker?** Classic 1993 cBPF (`seccomp-bpf` and `SO_ATTACH_FILTER`) is *still* allowed for unprivileged users! Because cBPF has no general Maps, no arbitrary pointer arithmetic, and only forward jumps, its attack surface against speculative side channels is tiny compared to full eBPF.
+:::
+
+### Linux 6.9’s new middle ground: Delegated trust (`bpf_token`)
+
+Closing unprivileged eBPF kept laptops and multi-tenant servers much safer, but it created a headache for modern cloud containers. Suppose a cloud platform wants to run an observability agent inside an isolated, non-root Linux container (a *user namespace*). Giving the container host-wide `CAP_BPF` is risky, yet blocking `sys_bpf()` stops the agent from working.
+
+In Linux 6.9 (2024), kernel developers added a thoughtful compromise called **`bpf_token`** (`BPF_TOKEN_CREATE` in `kernel/bpf/token.c`—if you peek at `bpf_prog_load()` in `syscall.c`, you will see `struct bpf_token *token` checked right before `CAP_BPF`!). An administrator on the host mounts a dedicated `bpffs` directory for one trusted container and configures exactly *which* commands, program types, and map types that `bpffs` mount delegates. The container obtains a token FD from its `bpffs` mount and passes it to `BPF_PROG_LOAD`—granting scoped eBPF access to one trusted workload without reopening unprivileged Ring 0 execution to the whole system.
+
+For security and OS researchers, the deeper question remains wide open: **can hardware and static verifiers ever make untrusted in-kernel extensions truly leak-proof against CPU microarchitectural side channels, or must untrusted code always stay behind a separate hardware address-space boundary?**
+
+---
+
+Now that we know how `sys_bpf()` checks parameters, verifies capabilities, and manages `anon_inode` file descriptors, it is time to **run real multi-instruction programs inside Ring 0**! In **Chapter 7 (*Running & Benchmarking in Ring 0 with `BPF_PROG_TEST_RUN`*)**, we will feed hand-crafted arithmetic, branching, and packet-parsing bytecode straight into the live kernel, pass test packet buffers in, and measure exact nanosecond execution speeds.
+:::

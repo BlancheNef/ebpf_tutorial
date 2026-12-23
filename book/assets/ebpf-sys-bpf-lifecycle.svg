@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 510" width="680" height="510" role="img" aria-label="Entry checks inside __sys_bpf and reference-counted lifetime of struct bpf_prog via file descriptors, bpffs pins, and active hooks">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.6" markerHeight="6.6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#334155"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.8" markerHeight="6.8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f4c81"/>
+    </marker>
+    <style>
+      .zone-label { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; fill: #0f4c81; }
+      .zone-label-n { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; fill: #475569; }
+      .box-title { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 13.4px; font-weight: 700; fill: #0f172a; }
+      .box-desc { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11.7px; fill: #475569; }
+      .mono-tag { font-family: "JetBrains Mono", monospace; font-size: 10.8px; fill: #0f4c81; }
+      .mono-muted { font-family: "JetBrains Mono", monospace; font-size: 10.5px; fill: #64748b; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="680" height="510" fill="#ffffff"/>
+
+  <!-- ZONE 1: THREE ENTRY GATES INSIDE __sys_bpf() -->
+  <rect x="20" y="14" width="640" height="208" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="36" y="35" class="zone-label-n">1. THREE ENTRY CHECKS INSIDE __sys_bpf()  (kernel/bpf/syscall.c)</text>
+
+  <!-- Gate 1 -->
+  <rect x="54" y="47" width="572" height="44" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="68" y="66" class="box-title">Gate 1: Tail-Zero Version Check  (bpf_check_uarg_tail_zero)</text>
+  <text x="68" y="83" class="box-desc">If user size &gt; kernel sizeof(union bpf_attr), extra bytes must all be 0 (else -E2BIG)</text>
+
+  <line x1="340" y1="91" x2="340" y2="104" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Gate 2 -->
+  <rect x="54" y="106" width="572" height="44" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="68" y="125" class="box-title">Gate 2: Copy &amp; Command Field Check  (copy_from_bpfptr + CHECK_ATTR)</text>
+  <text x="68" y="142" class="box-desc">Zero-fill kernel attr, copy user bytes into Ring 0, verify unused fields are 0 (-EINVAL)</text>
+
+  <line x1="340" y1="150" x2="340" y2="163" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Gate 3 -->
+  <rect x="54" y="165" width="572" height="44" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.3"/>
+  <text x="68" y="184" class="box-title">Gate 3: Capability Check  (CAP_BPF + CAP_PERFMON / CAP_NET_ADMIN)</text>
+  <text x="68" y="201" class="box-desc">Verify caller holds required permission bits in CapEff (or bpf_token); else -EPERM</text>
+
+  <!-- Arrow from Gate 3 (through verifier/JIT) to allocated struct bpf_prog -->
+  <line x1="340" y1="209" x2="340" y2="269" stroke="#0f4c81" stroke-width="1.9" marker-end="url(#arrow-accent)"/>
+
+  <!-- ZONE 2: OBJECT LIFETIME & REFERENCE COUNTING -->
+  <rect x="20" y="236" width="640" height="260" rx="10" fill="#f3f7fc" stroke="#b9d0e8" stroke-width="1.3"/>
+  <text x="36" y="257" class="zone-label">2. HOW OBJECTS STAY ALIVE IN KERNEL RAM: REFERENCE COUNTING (refcnt)</text>
+
+  <!-- Central Kernel Object -->
+  <rect x="184" y="272" width="312" height="74" rx="7" fill="#ffffff" stroke="#0f4c81" stroke-width="1.7"/>
+  <text x="340" y="294" text-anchor="middle" class="box-title">struct bpf_prog  (or struct bpf_map)</text>
+  <text x="340" y="313" text-anchor="middle" class="mono-tag">Kernel ID · JIT code · atomic64_t refcnt</text>
+  <text x="340" y="333" text-anchor="middle" class="box-desc">Freed from kernel RAM only when refcnt drops to 0</text>
+
+  <!-- Upward Reference Arrows -->
+  <path d="M 130 384 L 130 364 L 250 364 L 250 349" fill="none" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="340" y1="384" x2="340" y2="349" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+  <path d="M 550 384 L 550 364 L 430 364 L 430 349" fill="none" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <text x="166" y="359" class="mono-muted">+1 ref</text>
+  <text x="348" y="370" class="mono-tag">+1 ref</text>
+  <text x="476" y="359" class="mono-muted">+1 ref</text>
+
+  <!-- Holder 1: Process FD -->
+  <rect x="36" y="386" width="188" height="96" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="48" y="408" class="box-title">1. Open File Descriptor</text>
+  <text x="48" y="427" class="mono-muted">anon_inode:bpf-prog</text>
+  <text x="48" y="447" class="box-desc">Returned by BPF_PROG_LOAD.</text>
+  <text x="48" y="465" class="box-desc">Drops on close() or exit.</text>
+
+  <!-- Holder 2: Pinned Path in bpffs -->
+  <rect x="238" y="386" width="204" height="96" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.4"/>
+  <text x="250" y="408" class="box-title">2. Pinned File in bpffs</text>
+  <text x="250" y="427" class="mono-tag">/sys/fs/bpf/my_prog</text>
+  <text x="250" y="447" class="box-desc">Created by BPF_OBJ_PIN.</text>
+  <text x="250" y="465" class="box-desc">Survives exit! Drops on unlink.</text>
+
+  <!-- Holder 3: Active Event Hook -->
+  <rect x="456" y="386" width="188" height="96" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="468" y="408" class="box-title">3. Active Hook / Link</text>
+  <text x="468" y="427" class="mono-muted">bpf_link / attached socket</text>
+  <text x="468" y="447" class="box-desc">Created when attached.</text>
+  <text x="468" y="465" class="box-desc">Drops on detach or close.</text>
+</svg>

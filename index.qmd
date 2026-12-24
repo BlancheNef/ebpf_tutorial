@@ -47,6 +47,7 @@ make -C code/ch03 run
 make -C code/ch04 run
 make -C code/ch05 run
 make -C code/ch06 run
+make -C code/ch07 run
 ```
 
 ---
@@ -72,9 +73,9 @@ make -C code/ch06 run
 
 6. **[How `sys_bpf()` Actually Works](book/part2-raw-ebpf/06-how-sys-bpf-actually-works.qmd)** — Tracing `BPF_PROG_LOAD` inside the kernel: `union bpf_attr` version compatibility (`bpf_check_uarg_tail_zero`), Linux capabilities (`CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`), `anon_inode` file descriptors, reference counting (`refcnt`), and pinning in `bpffs` (`code/ch06/explore_sys_bpf.c`).  
    *Kernel Mirror*: `kernel/bpf/syscall.c`, `kernel/bpf/inode.c` · *Design & Research Note*: **Capabilities, `bpf_token`, and the Rise and Fall of Unprivileged eBPF**
-7. **Running & Benchmarking in Ring 0 (`BPF_PROG_TEST_RUN`)** *(next)* — Executing multi-instruction ALU, branching, and stack programs inside the live kernel without attaching to production traffic; feeding synthetic packets/contexts and measuring per-run nanosecond execution time.  
-   *Kernel Mirror*: `net/bpf/test_run.c` · *Design & Research Note*: **Testing In-Kernel Code Safely from User Space**
-8. **First Conversations with the Verifier** — Reading `log_level = 2` verifier transcripts without intimidation: feeding tiny 4-line programs with deliberate mistakes (uninitialized registers, stack out-of-bounds, division edge cases, infinite loops) and watching how the Verifier explains each rejection.  
+7. **[Running & Benchmarking in Ring 0 (`BPF_PROG_TEST_RUN`)](book/part2-raw-ebpf/07-running-and-benchmarking-in-ring-0.qmd)** — Writing a 14-instruction XDP packet inspector and in-place rewriter (`struct xdp_md`, `data + 16 > data_end` bounds proof), feeding synthetic test packets into Ring 0, and timing 100,000 back-to-back runs at nanosecond resolution (`code/ch07/test_run_lab.c`).  
+   *Kernel Mirror*: `net/bpf/test_run.c`, `kernel/bpf/verifier.c` (`try_match_pkt_pointers`) · *Design & Research Note*: **How Do You Benchmark Code That Runs in 10 Nanoseconds?**
+8. **First Conversations with the Verifier** *(next)* — Reading `log_level = 2` verifier transcripts without intimidation: feeding tiny 4-line programs with deliberate mistakes (uninitialized registers, stack out-of-bounds, division edge cases, infinite loops) and watching how the Verifier explains each rejection.  
    *Kernel Mirror*: `kernel/bpf/verifier.c` (`print_verifier_state`) · *Design & Research Note*: **Diagnostics for Static Analyzers**
 9. **Persistent State: Array & Hash Maps** — Creating maps via raw `BPF_MAP_CREATE`, manipulating entries from user space, and demystifying the `BPF_PSEUDO_MAP_FD` relocation handshake inside `LD_IMM64` that turns an integer file descriptor into an in-kernel `struct bpf_map *` pointer.  
    *Kernel Mirror*: `kernel/bpf/syscall.c` (`map_create`), `verifier.c` (`resolve_pseudo_ldimm64`) · *Design & Research Note*: **Why eBPF Separated Code from Data (`Maps`)**

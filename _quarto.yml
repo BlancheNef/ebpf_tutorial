@@ -22,6 +22,7 @@ book:
     - part: "II. Speaking Raw eBPF"
       chapters:
         - book/part2-raw-ebpf/06-how-sys-bpf-actually-works.qmd
+        - book/part2-raw-ebpf/07-running-and-benchmarking-in-ring-0.qmd
     - part: "Backmatter"
       chapters:
         - book/appendix/a1-isa-quick-reference.qmd

@@ -4,6 +4,7 @@ code/ch03/toy_cpu
 code/ch04/decode_insn
 code/ch05/tiny_disasm
 code/ch06/explore_sys_bpf
+code/ch07/test_run_lab
 *.o
 _book/
 .quarto/

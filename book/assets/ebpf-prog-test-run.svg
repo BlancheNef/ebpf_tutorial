@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 494" width="680" height="494" role="img" aria-label="Flow of BPF_PROG_TEST_RUN from user-space synthetic packet buffers into net/bpf/test_run.c's tight in-kernel timing loop and back out">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.6" markerHeight="6.6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#334155"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.8" markerHeight="6.8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f4c81"/>
+    </marker>
+    <style>
+      .zone-label { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; fill: #0f4c81; }
+      .zone-label-n { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; fill: #475569; }
+      .box-title { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 13.4px; font-weight: 700; fill: #0f172a; }
+      .box-desc { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11.7px; fill: #475569; }
+      .mono-tag { font-family: "JetBrains Mono", monospace; font-size: 10.9px; fill: #0f4c81; }
+      .mono-code { font-family: "JetBrains Mono", monospace; font-size: 10.9px; fill: #0f172a; }
+      .mono-muted { font-family: "JetBrains Mono", monospace; font-size: 10.4px; fill: #64748b; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="680" height="494" fill="#ffffff"/>
+
+  <!-- ZONE 1: USER SPACE TEST HARNESS -->
+  <rect x="20" y="14" width="640" height="122" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="36" y="34" class="zone-label-n">1. USER SPACE TEST HARNESS  (code/ch07/test_run_lab.c)</text>
+
+  <!-- Left Input Box -->
+  <rect x="36" y="45" width="286" height="76" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="48" y="65" class="box-title">Inputs in union bpf_attr.test</text>
+  <text x="48" y="84" class="mono-code">data_in: [14B Eth][0x10, 0x25, ...]</text>
+  <text x="48" y="103" class="box-desc">prog_fd · data_size_in = 18 · repeat = 100,000</text>
+
+  <!-- Right Output Box -->
+  <rect x="358" y="45" width="286" height="76" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.4"/>
+  <text x="370" y="65" class="box-title">Outputs Returned to User Space</text>
+  <text x="370" y="84" class="mono-tag">retval = XDP_PASS (2) · duration = ~12 ns</text>
+  <text x="370" y="103" class="box-desc">data_out[14] = 0x35  (edited inside Ring 0!)</text>
+
+  <!-- Border Crossing Arrows -->
+  <line x1="179" y1="121" x2="179" y2="188" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+  <text x="188" y="150" class="mono-muted">1 syscall in</text>
+
+  <line x1="501" y1="190" x2="501" y2="124" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+  <text x="510" y="150" class="mono-muted">1 return out</text>
+
+  <!-- ZONE 2: RING 0 TEST RUNNER -->
+  <rect x="20" y="162" width="640" height="318" rx="10" fill="#f3f7fc" stroke="#b9d0e8" stroke-width="1.3"/>
+  <text x="36" y="182" class="zone-label">2. RING 0 TEST &amp; BENCHMARK ENGINE  (net/bpf/test_run.c)</text>
+
+  <!-- Step A: Build xdp_buff -->
+  <rect x="52" y="193" width="576" height="54" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="68" y="213" class="box-title">Step A: Allocate Real Kernel Packet Buffer (struct xdp_buff)</text>
+  <text x="68" y="232" class="box-desc">Require data_size_in &gt;= 14 (ETH_HLEN) · Copy data_in · Set xdp.data &amp; xdp.data_end</text>
+
+  <line x1="340" y1="247" x2="340" y2="263" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Step B: Tight Timing Loop -->
+  <rect x="52" y="266" width="576" height="122" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.6"/>
+  <text x="68" y="288" class="box-title">Step B: Tight In-Kernel Loop (repeat = 100,000, zero syscall overhead!)</text>
+  <text x="68" y="308" class="mono-tag">bpf_test_timer_enter()  ·  local_bh_disable()  ·  bpf_prog_run_xdp(prog, &amp;xdp)</text>
+  <text x="68" y="330" class="mono-code">1. Read R2 = ctx-&gt;data,  R3 = ctx-&gt;data_end</text>
+  <text x="68" y="349" class="mono-code">2. Bounds proof: if (R2 + 16 &gt; R3) return XDP_DROP</text>
+  <text x="68" y="368" class="mono-code">3. Edit packet in place: *(u8 *)(R2 + 14) = pkt[14] + pkt[15]; return XDP_PASS</text>
+
+  <line x1="340" y1="388" x2="340" y2="404" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Step C: Average & Copy Out -->
+  <rect x="52" y="407" width="576" height="54" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="68" y="427" class="box-title">Step C: Compute Average Nanoseconds &amp; Copy Packet Back (bpf_test_finish)</text>
+  <text x="68" y="446" class="box-desc">duration = total_elapsed_ns / repeat  ·  copy_to_user(data_out, xdp.data, size)</text>
+</svg>

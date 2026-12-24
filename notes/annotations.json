@@ -132,6 +132,18 @@
       "color": "amber",
       "createdAt": "2026-12-20T09:33:59.655Z",
       "updatedAt": "2026-12-20T09:34:11.233Z"
+    },
+    {
+      "id": "ann_my1dmk8b_mm4cr",
+      "page": "book/part2-raw-ebpf/07-running-and-benchmarking-in-ring-0.html",
+      "chapterTitle": "7. Running & Benchmarking in Ring 0",
+      "quote": "rules of thumb",
+      "prefix": "s and real hardware drivers.\n\n\n\nTwo ",
+      "suffix": " for eBPF research evaluation\nWhen e",
+      "note": "经验法则",
+      "color": "amber",
+      "createdAt": "2026-12-24T09:46:03.370Z",
+      "updatedAt": "2026-12-24T09:46:03.370Z"
     }
   ]
 }

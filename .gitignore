@@ -5,6 +5,7 @@ code/ch04/decode_insn
 code/ch05/tiny_disasm
 code/ch06/explore_sys_bpf
 code/ch07/test_run_lab
+code/ch08/verifier_conversations
 *.o
 _book/
 .quarto/

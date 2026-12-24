@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 506" width="680" height="506" role="img" aria-label="Anatomy of a Linux log_level=2 Verifier state line from kernel/bpf/log.c and summary of our five Chapter 8 Verifier conversations">
+  <defs>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.8" markerHeight="6.8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f4c81"/>
+    </marker>
+    <style>
+      .zone-label { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; fill: #0f4c81; }
+      .zone-label-n { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; fill: #475569; }
+      .box-title { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 13.3px; font-weight: 700; fill: #0f172a; }
+      .box-desc { font-family: "Linux Biolinum O", -apple-system, sans-serif; font-size: 11.6px; fill: #475569; }
+      .mono-tag { font-family: "JetBrains Mono", monospace; font-size: 10.6px; fill: #0f4c81; }
+      .mono-code { font-family: "JetBrains Mono", monospace; font-size: 10.6px; fill: #0f172a; }
+      .mono-muted { font-family: "JetBrains Mono", monospace; font-size: 10.3px; fill: #64748b; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="680" height="506" fill="#ffffff"/>
+
+  <!-- ZONE 1: ANATOMY OF A VERIFIER LOG LINE -->
+  <rect x="20" y="14" width="640" height="222" rx="10" fill="#f3f7fc" stroke="#b9d0e8" stroke-width="1.3"/>
+  <text x="36" y="34" class="zone-label">1. HOW TO READ A VERIFIER TRANSCRIPT LINE  (kernel/bpf/log.c · log_level = 2)</text>
+
+  <!-- Sample Transcript Ribbon -->
+  <rect x="36" y="45" width="608" height="44" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.5"/>
+  <text x="48" y="63" class="mono-muted">Left of ';' = disassembled slot            Right of ';' = only registers/stack changed!</text>
+  <text x="48" y="80" class="mono-code">3: (61) r2 = *(u32 *)(r10 -4)   ; <tspan fill="#0f4c81">R1=P3  R2=scalar(umax=0xffffffff)  fp-8=mmmm????</tspan></text>
+
+  <!-- Left Decoder Card: Register Type Tags -->
+  <rect x="36" y="101" width="296" height="122" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="48" y="121" class="box-title">Register Types &amp; Number Bounds</text>
+  <text x="48" y="141" class="mono-code"><tspan fill="#0f4c81">ctx()</tspan> / <tspan fill="#0f4c81">fp0</tspan> : typed context &amp; stack ptrs</text>
+  <text x="48" y="160" class="mono-code"><tspan fill="#0f4c81">R1=3</tspan> / <tspan fill="#0f4c81">P3</tspan>  : exact constant (P = precise)</text>
+  <text x="48" y="179" class="mono-code"><tspan fill="#0f4c81">scalar(...)</tspan>: plain number (NOT a pointer!)</text>
+  <text x="48" y="198" class="box-desc">Tracks min/max range (umin/umax) + known bits</text>
+  <text x="48" y="213" class="box-desc">Unread registers stay hidden until written</text>
+
+  <!-- Right Decoder Card: 8-Byte Stack Map -->
+  <rect x="348" y="101" width="296" height="122" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="360" y="121" class="box-title">8-Char Stack Slot Map (fp-8=mmmm????)</text>
+  <text x="360" y="141" class="box-desc">1 char per byte from fp-1 (left) to fp-8 (right):</text>
+  <text x="360" y="161" class="mono-code"><tspan fill="#0f4c81">?</tspan> = STACK_INVALID (unwritten, cannot read)</text>
+  <text x="360" y="180" class="mono-code"><tspan fill="#0f4c81">m</tspan> = STACK_MISC    (initialized data byte)</text>
+  <text x="360" y="199" class="mono-code"><tspan fill="#0f4c81">0</tspan> = STACK_ZERO    (known zero byte)</text>
+  <text x="360" y="214" class="mono-code"><tspan fill="#0f4c81">r</tspan> / value = 8-byte aligned spilled register</text>
+
+  <!-- Flow Arrow Zone 1 -> Zone 2 -->
+  <line x1="340" y1="236" x2="340" y2="258" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+
+  <!-- ZONE 2: OUR FIVE CONVERSATIONS -->
+  <rect x="20" y="262" width="640" height="230" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="36" y="282" class="zone-label-n">2. FIVE CONVERSATIONS WITH kernel/bpf/verifier.c  (code/ch08/verifier_conversations.c)</text>
+
+  <!-- Left Card: 4 Static Rejections -->
+  <rect x="36" y="294" width="296" height="184" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="48" y="314" class="box-title">Cases 1–4: Rejected Before JIT Runs</text>
+  <text x="48" y="336" class="mono-code">1. r0 = r2</text>
+  <text x="60" y="352" class="mono-muted">-&gt; "R2 !read_ok" (uninitialized reg)</text>
+  <text x="48" y="373" class="mono-code">2. r2 = 42; r0 = *(u64 *)(r2 + 0)</text>
+  <text x="60" y="389" class="mono-muted">-&gt; "R2 invalid mem access 'scalar'"</text>
+  <text x="48" y="410" class="mono-code">3. *(u64 *)(r10 - 520) = 1</text>
+  <text x="60" y="426" class="mono-muted">-&gt; "invalid write to stack R10 off=-520"</text>
+  <text x="48" y="447" class="mono-code">4. r1 = 3; if r1 != 0 goto pc-1</text>
+  <text x="60" y="463" class="mono-muted">-&gt; "infinite loop detected at insn 2"</text>
+
+  <!-- Right Card: Case 5 Approved -->
+  <rect x="348" y="294" width="296" height="184" rx="6" fill="#ffffff" stroke="#0f4c81" stroke-width="1.6"/>
+  <text x="360" y="314" class="box-title">Case 5: Bounded Loop — APPROVED!</text>
+  <text x="360" y="336" class="mono-tag">*(u32 *)(r10 - 4) = 10  -&gt; fp-8=mmmm????</text>
+  <text x="360" y="356" class="box-desc">4-byte load at fp-4 hits all four 'm' bytes safely</text>
+  <text x="360" y="380" class="mono-code">Loop simulates each countdown step:</text>
+  <text x="360" y="399" class="mono-tag">  iter 1: R1 = 3 -&gt; 2   (jump to slot 3)</text>
+  <text x="360" y="417" class="mono-tag">  iter 2: R1 = P2 -&gt; P1 (jump to slot 3)</text>
+  <text x="360" y="435" class="mono-tag">  iter 3: R1 = P1 -&gt; P0 (falls through!)</text>
+  <text x="360" y="458" class="box-desc">JIT-compiled &amp; run via BPF_PROG_TEST_RUN:</text>
+  <text x="360" y="472" class="mono-code">Result in Ring 0: <tspan fill="#0f4c81" font-weight="700">R0 = 30</tspan></text>
+</svg>

@@ -23,6 +23,7 @@ book:
       chapters:
         - book/part2-raw-ebpf/06-how-sys-bpf-actually-works.qmd
         - book/part2-raw-ebpf/07-running-and-benchmarking-in-ring-0.qmd
+        - book/part2-raw-ebpf/08-first-conversations-with-the-verifier.qmd
     - part: "Backmatter"
       chapters:
         - book/appendix/a1-isa-quick-reference.qmd
@@ -53,7 +54,7 @@ format:
     citation-location: margin
     cap-location: margin
     grid:
-      sidebar-width: 310px
+      sidebar-width: 360px
       body-width: 1020px
       margin-width: 330px
       gutter-width: 2.2rem

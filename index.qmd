@@ -48,6 +48,7 @@ make -C code/ch04 run
 make -C code/ch05 run
 make -C code/ch06 run
 make -C code/ch07 run
+make -C code/ch08 run
 ```
 
 ---
@@ -75,9 +76,9 @@ make -C code/ch07 run
    *Kernel Mirror*: `kernel/bpf/syscall.c`, `kernel/bpf/inode.c` · *Design & Research Note*: **Capabilities, `bpf_token`, and the Rise and Fall of Unprivileged eBPF**
 7. **[Running & Benchmarking in Ring 0 (`BPF_PROG_TEST_RUN`)](book/part2-raw-ebpf/07-running-and-benchmarking-in-ring-0.qmd)** — Writing a 14-instruction XDP packet inspector and in-place rewriter (`struct xdp_md`, `data + 16 > data_end` bounds proof), feeding synthetic test packets into Ring 0, and timing 100,000 back-to-back runs at nanosecond resolution (`code/ch07/test_run_lab.c`).  
    *Kernel Mirror*: `net/bpf/test_run.c`, `kernel/bpf/verifier.c` (`try_match_pkt_pointers`) · *Design & Research Note*: **How Do You Benchmark Code That Runs in 10 Nanoseconds?**
-8. **First Conversations with the Verifier** *(next)* — Reading `log_level = 2` verifier transcripts without intimidation: feeding tiny 4-line programs with deliberate mistakes (uninitialized registers, stack out-of-bounds, division edge cases, infinite loops) and watching how the Verifier explains each rejection.  
-   *Kernel Mirror*: `kernel/bpf/verifier.c` (`print_verifier_state`) · *Design & Research Note*: **Diagnostics for Static Analyzers**
-9. **Persistent State: Array & Hash Maps** — Creating maps via raw `BPF_MAP_CREATE`, manipulating entries from user space, and demystifying the `BPF_PSEUDO_MAP_FD` relocation handshake inside `LD_IMM64` that turns an integer file descriptor into an in-kernel `struct bpf_map *` pointer.  
+8. **[First Conversations with the Verifier](book/part2-raw-ebpf/08-first-conversations-with-the-verifier.qmd)** — Starting our shared raw toolkit (`code/include/raw_bpf.h`), decoding `log_level = 2` Verifier transcripts (`ctx()`, `fp0`, `scalar(...)`, `fp-8=mmmm????` byte maps), triggering four classic static rejections, and proving a bounded 3-step countdown loop in Ring 0 (`code/ch08/verifier_conversations.c`).  
+   *Kernel Mirror*: `kernel/bpf/log.c` (`print_insn_state`, `print_verifier_state`), `kernel/bpf/verifier.c` · *Design & Research Note*: **Why Safe Programs Sometimes Get Rejected — and How Researchers Help** (*PrettyVerifier*, *PREVAIL*)
+9. **Persistent State: Array & Hash Maps** *(next)* — Creating maps via raw `BPF_MAP_CREATE`, manipulating entries from user space, and demystifying the `BPF_PSEUDO_MAP_FD` relocation handshake inside `LD_IMM64` that turns an integer file descriptor into an in-kernel `struct bpf_map *` pointer.  
    *Kernel Mirror*: `kernel/bpf/syscall.c` (`map_create`), `verifier.c` (`resolve_pseudo_ldimm64`) · *Design & Research Note*: **Why eBPF Separated Code from Data (`Maps`)**
 10. **Calling Helpers & Null-Check Refinement** — Invoking `bpf_map_lookup_elem()` from hand-crafted bytecode, understanding `struct bpf_func_proto` argument/return contracts, and witnessing our first type transition: refining `PTR_TO_MAP_VALUE_OR_NULL` into `PTR_TO_MAP_VALUE` via a branch check.  
     *Kernel Mirror*: `kernel/bpf/helpers.c` · *Design & Research Note*: **Flow-Sensitive Type Refinement (`Occurrence Typing`)**

@@ -69,42 +69,173 @@ body {
   border-color: $border-subtle;
 }
 
+#quarto-sidebar {
+  border-right: 1px solid $border-subtle;
+  padding-right: 0.9rem;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+#quarto-sidebar::-webkit-scrollbar {
+  display: none;
+}
+
 #quarto-sidebar .sidebar-title {
   font-family: $font-family-sans-serif;
   font-weight: 700;
-  font-size: 1.25rem;
-  letter-spacing: -0.01em;
+  font-size: 1.18rem;
+  letter-spacing: -0.015em;
   color: #0f172a;
 }
 
-#quarto-sidebar .sidebar-item-section .sidebar-item-text {
+#quarto-sidebar .sidebar-title a {
+  color: #0f172a;
+  text-decoration: none;
+}
+
+#quarto-sidebar .sidebar-search {
+  margin-bottom: 0.75rem;
+}
+
+// Tier 1: Part headers ONLY (never leak uppercase/bold into child chapters!)
+#quarto-sidebar li.sidebar-item-section {
+  margin-top: 0.72rem;
+  padding-top: 0.62rem;
+  border-top: 1px solid #e6ebf1;
+}
+
+#quarto-sidebar li.sidebar-item-section > .sidebar-item-container > .sidebar-item-text,
+#quarto-sidebar li.sidebar-item-section > .sidebar-item-container > .sidebar-item-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0.18rem 0.35rem 0.28rem 0.35rem;
+  font-size: 0.69rem;
   font-weight: 700;
-  font-size: 0.85rem;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #475569;
+  letter-spacing: 0.09em;
+  color: #64748b;
+  line-height: 1.3;
 }
 
-#quarto-sidebar .sidebar-item-text {
-  font-size: 1rem;
-  line-height: 1.44;
+#quarto-sidebar li.sidebar-item-section > .sidebar-item-container > .sidebar-item-toggle:hover {
+  color: #334155;
 }
 
-#quarto-sidebar .sidebar-item-text.active {
+#quarto-sidebar li.sidebar-item-section > .sidebar-item-container > .sidebar-item-toggle i.bi {
+  font-size: 0.65rem;
+  color: #94a3b8;
+}
+
+// Tier 2: Chapter links (clean Title Case, regular weight, subtle tree rail)
+#quarto-sidebar ul.sidebar-section {
+  margin: 0.18rem 0 0.25rem 0.42rem;
+  padding-left: 0.48rem;
+  border-left: 1px solid #dde5ee;
+}
+
+#quarto-sidebar .sidebar-item-container {
+  margin-bottom: 0.1rem;
+}
+
+#quarto-sidebar a.sidebar-item-text {
+  display: block;
+  padding: 0.24rem 0.55rem;
+  border-radius: 6px;
+  font-size: 0.83rem;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  line-height: 1.36;
+  color: #334155;
+  text-decoration: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+#quarto-sidebar a.sidebar-item-text:hover {
+  background-color: #edf2f7;
+  color: #0f172a;
+}
+
+// Active chapter focal pill (clean soft pill, no harsh left bar)
+#quarto-sidebar a.sidebar-item-text.active {
+  background-color: #e6f0fa;
   color: $accent;
   font-weight: 700;
 }
 
+// Tier 3: On-this-page Table of Contents (clearly separated secondary block)
 #TOC {
-  font-size: 0.94rem;
+  margin-top: 1.15rem;
+  padding-top: 0.95rem;
+  padding-right: 0.35rem;
+  border-top: 1px solid #d8e1ec;
+  font-size: 0.76rem;
+  line-height: 1.4;
 }
 
 #TOC h2#toc-title {
-  font-size: 0.78rem;
+  font-size: 0.66rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: $text-muted;
+  letter-spacing: 0.1em;
+  color: #64748b;
+  margin-bottom: 0.48rem;
+  padding-left: 0.15rem;
+}
+
+#TOC ul {
+  padding-left: 0;
+  margin-bottom: 0;
+  list-style: none;
+}
+
+#TOC > ul {
+  border-left: 1.5px solid #e2e8f0;
+  margin-left: 0.2rem;
+}
+
+#TOC a.nav-link {
+  display: block;
+  padding: 0.2rem 0.45rem 0.2rem 0.65rem;
+  margin-left: -1.5px;
+  border-left: 2px solid transparent;
+  color: #52606d;
+  font-weight: 400;
+  overflow-wrap: break-word;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+#TOC a.nav-link:hover {
+  color: #0f172a;
+  border-left-color: #94a3b8;
+}
+
+#TOC a.nav-link.active {
+  color: $accent;
+  font-weight: 700;
+  border-left-color: $accent;
+  background-color: rgba(15, 76, 129, 0.06);
+  border-radius: 0 5px 5px 0;
+}
+
+#TOC ul ul a.nav-link {
+  padding-left: 1.15rem;
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+#TOC a.nav-link code {
+  display: inline;
+  font-family: $font-family-monospace;
+  font-size: 0.82em;
+  padding: 0.04em 0.24em;
+  border-radius: 3px;
+  background-color: rgba(15, 23, 42, 0.055);
+  color: inherit;
+  white-space: normal;
+  word-break: normal;
 }
 
 // ============================================================================

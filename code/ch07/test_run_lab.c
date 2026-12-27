@@ -5,19 +5,8 @@
 // With sudo: loads into Ring 0, tests XDP_DROP vs XDP_PASS + in-place packet edit,
 // and measures average nanosecond execution time across 100,000 in-kernel runs.
 #define _GNU_SOURCE
-#include "../ch05/bpf_insn_macros.h"
-#include <errno.h>
-#include <linux/bpf.h>
-#include <stddef.h>
-#include <stdint.h>
+#include "raw_bpf.h"
 #include <stdio.h>
-#include <string.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-
-static int sys_bpf(enum bpf_cmd cmd, union bpf_attr *attr, unsigned int size) {
-    return (int)syscall(__NR_bpf, cmd, attr, size);
-}
 
 static const char *xdp_action_name(uint32_t act) {
     switch (act) {
@@ -67,34 +56,6 @@ static void print_prog_listing(const struct bpf_insn *insns, size_t cnt) {
     }
 }
 
-//> snippet: test-run-helper
-/* Run a loaded eBPF program `repeat` times inside Ring 0 on a synthetic packet. */
-static int run_xdp_test(int prog_fd,
-                        const void *pkt_in, uint32_t pkt_in_len,
-                        void *pkt_out, uint32_t *pkt_out_len,
-                        uint32_t repeat,
-                        uint32_t *out_retval, uint32_t *out_duration_ns) {
-    union bpf_attr attr;
-    memset(&attr, 0, sizeof(attr));
-
-    attr.test.prog_fd       = (uint32_t)prog_fd;
-    attr.test.data_in       = (uint64_t)(uintptr_t)pkt_in;
-    attr.test.data_size_in  = pkt_in_len;
-    attr.test.data_out      = (uint64_t)(uintptr_t)pkt_out;
-    attr.test.data_size_out = pkt_out_len ? *pkt_out_len : 0;
-    attr.test.repeat        = repeat;
-
-    if (sys_bpf(BPF_PROG_TEST_RUN, &attr, sizeof(attr)) < 0) {
-        return -1;
-    }
-
-    if (pkt_out_len)     *pkt_out_len     = attr.test.data_size_out;
-    if (out_retval)      *out_retval      = attr.test.retval;
-    if (out_duration_ns) *out_duration_ns = attr.test.duration;
-    return 0;
-}
-//< snippet: test-run-helper
-
 int main(void) {
     printf("=== Crafting eBPF Ch07: Running & Benchmarking in Ring 0 ===\n\n");
 
@@ -132,20 +93,10 @@ int main(void) {
     print_prog_listing(xdp_prog, insn_cnt);
 
     char log_buf[8192];
-    memset(log_buf, 0, sizeof(log_buf));
-
-    union bpf_attr load_attr;
-    memset(&load_attr, 0, sizeof(load_attr));
-    load_attr.prog_type = BPF_PROG_TYPE_XDP;
-    load_attr.insn_cnt  = (uint32_t)insn_cnt;
-    load_attr.insns     = (uint64_t)(uintptr_t)xdp_prog;
-    load_attr.license   = (uint64_t)(uintptr_t)"GPL";
-    load_attr.log_level = 1;
-    load_attr.log_size  = sizeof(log_buf);
-    load_attr.log_buf   = (uint64_t)(uintptr_t)log_buf;
-    strncpy(load_attr.prog_name, "ch07_xdp_edit", sizeof(load_attr.prog_name) - 1);
-
-    int prog_fd = sys_bpf(BPF_PROG_LOAD, &load_attr, sizeof(load_attr));
+    int prog_fd = raw_bpf_prog_load(BPF_PROG_TYPE_XDP,
+                                    xdp_prog, (uint32_t)insn_cnt,
+                                    "ch07_xdp_edit",
+                                    1, log_buf, sizeof(log_buf));
     if (prog_fd < 0) {
         printf("\n[2] Loading into Ring 0 skipped (%s).\n", strerror(errno));
         if (errno == EPERM) {
@@ -163,8 +114,8 @@ int main(void) {
     uint8_t out_buf[64]   = {0};
     uint32_t out_len = sizeof(out_buf), retval = 0, duration_ns = 0;
 
-    if (run_xdp_test(prog_fd, short_pkt, sizeof(short_pkt),
-                     out_buf, &out_len, 1, &retval, &duration_ns) == 0) {
+    if (raw_bpf_prog_test_run(prog_fd, short_pkt, sizeof(short_pkt),
+                              out_buf, &out_len, 1, &retval, &duration_ns) == 0) {
         printf("\n[2] Test A — Short 14-byte packet (< 16 bytes required):\n");
         printf("    verdict = %s\n", xdp_action_name(retval));
     }
@@ -175,8 +126,8 @@ int main(void) {
     valid_pkt[15] = 0x25;
     out_len = sizeof(out_buf);
 
-    if (run_xdp_test(prog_fd, valid_pkt, sizeof(valid_pkt),
-                     out_buf, &out_len, 1, &retval, &duration_ns) == 0) {
+    if (raw_bpf_prog_test_run(prog_fd, valid_pkt, sizeof(valid_pkt),
+                              out_buf, &out_len, 1, &retval, &duration_ns) == 0) {
         printf("\n[3] Test B — Valid 18-byte packet (pkt[14]=0x%02x, pkt[15]=0x%02x):\n",
                valid_pkt[14], valid_pkt[15]);
         printf("    verdict = %s\n", xdp_action_name(retval));
@@ -187,8 +138,8 @@ int main(void) {
     /* Benchmark: Run 100,000 times inside Ring 0 in a single system call! */
     out_len = sizeof(out_buf);
     uint32_t repeats = 100000;
-    if (run_xdp_test(prog_fd, valid_pkt, sizeof(valid_pkt),
-                     out_buf, &out_len, repeats, &retval, &duration_ns) == 0) {
+    if (raw_bpf_prog_test_run(prog_fd, valid_pkt, sizeof(valid_pkt),
+                              out_buf, &out_len, repeats, &retval, &duration_ns) == 0) {
         printf("\n[4] Ring 0 Micro-Benchmark (%u back-to-back runs in one syscall):\n",
                repeats);
         printf("    average duration = %u ns per execution!\n", duration_ns);

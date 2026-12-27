@@ -38,18 +38,17 @@ Every chapter pairs build-time source-synced C code under `code/` with **Kernel 
 
 ## Running the Companion Code
 
-Every chapter’s companion code is zero-dependency standard C under `code/` and compiles in under a second with `gcc`:
+Every chapter’s companion code is zero-dependency standard C under `code/` (with shared headers in `code/include/`) and compiles in a fraction of a second with `gcc`:
 
 ```bash
+# Build and run any individual chapter (replace chXX with ch01, ch08, ch09, ...):
 make -C code/ch01 run
-make -C code/ch02 run
-make -C code/ch03 run
-make -C code/ch04 run
-make -C code/ch05 run
-make -C code/ch06 run
-make -C code/ch07 run
-make -C code/ch08 run
+
+# Or compile and smoke-test every chapter's C program in one shot:
+make test-code
 ```
+
+Every program runs safely as an ordinary user first (printing disassemblies, byte encodings, or environment checks); chapters that load live bytecode or create Maps inside Ring 0 also print the exact `sudo ./code/chXX/...` command when `CAP_BPF` is needed.
 
 ---
 
@@ -67,20 +66,20 @@ make -C code/ch08 run
    *Kernel Mirror*: `include/uapi/linux/bpf.h`, `arch/x86/net/bpf_jit_comp.c` · *Design & Research Note*: **Register Machines vs. Stack Machines**
 4. **[Inside a 64-Bit Instruction](book/part1-welcome/04-inside-a-64-bit-instruction.qmd)** — Unpacking `struct bpf_insn` byte by byte (`code`, little-endian `[src][dst]` nibbles, `off`, `imm`), the three instruction families (`4+1+3` math/jumps vs. `3+2+3` memory), and the two-slot 16-byte `LD_IMM64` wide instruction (`code/ch04/decode_insn.c`).  
    *Kernel Mirror*: `include/uapi/linux/bpf_common.h`, `include/uapi/linux/bpf.h`, RFC 9669 · *Design & Research Note*: **Fixed-Width Slots, Unaligned Jumps, and JIT Spraying**
-5. **[Reading Bytecode: A Tiny Disassembler](book/part1-welcome/05-reading-bytecode-a-tiny-disassembler.qmd)** — Writing kernel-compatible C99 instruction-builder macros (`code/ch05/bpf_insn_macros.h`) and building a 160-line table-driven eBPF disassembler (`code/ch05/tiny_disasm.c`) matching Linux’s Verifier assembly syntax.  
+5. **[Reading Bytecode: A Tiny Disassembler](book/part1-welcome/05-reading-bytecode-a-tiny-disassembler.qmd)** — Starting our shared header directory with kernel-compatible C99 instruction-builder macros (`code/include/bpf_insn_macros.h`) and building a 160-line table-driven eBPF disassembler (`code/ch05/tiny_disasm.c`) matching Linux’s Verifier assembly syntax.  
    *Kernel Mirror*: `kernel/bpf/disasm.c` (`print_bpf_insn`), `include/linux/filter.h` · *Design & Research Note*: **Why the Kernel Carries a Disassembler—and the Secret “Second Program” (`xlated`)**
 
 ### II. Speaking Raw eBPF to Ring 0
 
-6. **[How `sys_bpf()` Actually Works](book/part2-raw-ebpf/06-how-sys-bpf-actually-works.qmd)** — Tracing `BPF_PROG_LOAD` inside the kernel: `union bpf_attr` version compatibility (`bpf_check_uarg_tail_zero`), Linux capabilities (`CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`), `anon_inode` file descriptors, reference counting (`refcnt`), and pinning in `bpffs` (`code/ch06/explore_sys_bpf.c`).  
+6. **[How `sys_bpf()` Actually Works](book/part2-raw-ebpf/06-how-sys-bpf-actually-works.qmd)** — Tracing `BPF_PROG_LOAD` inside the kernel: `union bpf_attr` version compatibility (`bpf_check_uarg_tail_zero`), Linux capabilities (`CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`), `anon_inode` file descriptors, reference counting (`refcnt`), and pinning in `bpffs` (`code/include/raw_bpf.h` & `code/ch06/explore_sys_bpf.c`).  
    *Kernel Mirror*: `kernel/bpf/syscall.c`, `kernel/bpf/inode.c` · *Design & Research Note*: **Capabilities, `bpf_token`, and the Rise and Fall of Unprivileged eBPF**
 7. **[Running & Benchmarking in Ring 0 (`BPF_PROG_TEST_RUN`)](book/part2-raw-ebpf/07-running-and-benchmarking-in-ring-0.qmd)** — Writing a 14-instruction XDP packet inspector and in-place rewriter (`struct xdp_md`, `data + 16 > data_end` bounds proof), feeding synthetic test packets into Ring 0, and timing 100,000 back-to-back runs at nanosecond resolution (`code/ch07/test_run_lab.c`).  
    *Kernel Mirror*: `net/bpf/test_run.c`, `kernel/bpf/verifier.c` (`try_match_pkt_pointers`) · *Design & Research Note*: **How Do You Benchmark Code That Runs in 10 Nanoseconds?**
-8. **[First Conversations with the Verifier](book/part2-raw-ebpf/08-first-conversations-with-the-verifier.qmd)** — Starting our shared raw toolkit (`code/include/raw_bpf.h`), decoding `log_level = 2` Verifier transcripts (`ctx()`, `fp0`, `scalar(...)`, `fp-8=mmmm????` byte maps), triggering four classic static rejections, and proving a bounded 3-step countdown loop in Ring 0 (`code/ch08/verifier_conversations.c`).  
+8. **[First Conversations with the Verifier](book/part2-raw-ebpf/08-first-conversations-with-the-verifier.qmd)** — Decoding `log_level = 2` Verifier transcripts (`ctx()`, `fp0`, `scalar(...)`, `fp-8=mmmm????` byte maps), triggering four classic static rejections, and proving a bounded 3-step countdown loop in Ring 0 (`code/ch08/verifier_conversations.c`).  
    *Kernel Mirror*: `kernel/bpf/log.c` (`print_insn_state`, `print_verifier_state`), `kernel/bpf/verifier.c` · *Design & Research Note*: **Why Safe Programs Sometimes Get Rejected — and How Researchers Help** (*PrettyVerifier*, *PREVAIL*)
-9. **Persistent State: Array & Hash Maps** *(next)* — Creating maps via raw `BPF_MAP_CREATE`, manipulating entries from user space, and demystifying the `BPF_PSEUDO_MAP_FD` relocation handshake inside `LD_IMM64` that turns an integer file descriptor into an in-kernel `struct bpf_map *` pointer.  
-   *Kernel Mirror*: `kernel/bpf/syscall.c` (`map_create`), `verifier.c` (`resolve_pseudo_ldimm64`) · *Design & Research Note*: **Why eBPF Separated Code from Data (`Maps`)**
-10. **Calling Helpers & Null-Check Refinement** — Invoking `bpf_map_lookup_elem()` from hand-crafted bytecode, understanding `struct bpf_func_proto` argument/return contracts, and witnessing our first type transition: refining `PTR_TO_MAP_VALUE_OR_NULL` into `PTR_TO_MAP_VALUE` via a branch check.  
+9. **[Persistent State: Array & Hash Maps](book/part2-raw-ebpf/09-persistent-state-array-and-hash-maps.qmd)** — Comparing preallocated Array Maps vs. bucketed Hash Maps (`BPF_MAP_CREATE`, lookup/update/delete/iteration in `code/include/raw_bpf.h`), unpacking the `BPF_PSEUDO_MAP_FD` (`src_reg = 1`) relocation handshake inside two-slot `LD_IMM64`, and proving Map `refcnt` survival across `close(map_fd)` (`code/ch09/maps_and_relocs.c`).  
+   *Kernel Mirror*: `kernel/bpf/syscall.c` (`map_create`), `arraymap.c`, `hashtab.c`, `verifier.c` (`resolve_pseudo_ldimm64`) · *Design & Research Note*: **Why Did eBPF Separate Code from Data?** (*XRP*, `bpf_arena`)
+10. **Calling Helpers & Null-Check Refinement** *(next)* — Invoking `bpf_map_lookup_elem()` from hand-crafted bytecode, understanding `struct bpf_func_proto` argument/return contracts, and witnessing our first type transition: refining `PTR_TO_MAP_VALUE_OR_NULL` into `PTR_TO_MAP_VALUE` via a branch check.  
     *Kernel Mirror*: `kernel/bpf/helpers.c` · *Design & Research Note*: **Flow-Sensitive Type Refinement (`Occurrence Typing`)**
 11. **Kernel Concurrency 101: Contexts, Per-CPU & RCU** *(Prerequisite Bridge)* — Why an eBPF program cannot just grab a sleeping mutex: a gentle, visual introduction to process vs. softirq vs. hardirq vs. NMI execution contexts, Per-CPU data, and **Read-Copy-Update (RCU)** grace periods inside Linux.  
     *Kernel Mirror*: `include/linux/rcupdate.h`, `kernel/bpf/syscall.c` · *Design & Research Note*: **Non-Blocking Synchronization in Kernel Extensions**
@@ -162,5 +161,5 @@ make -C code/ch08 run
 
 ### Backmatter
 
-* **[Appendix I: eBPF Instruction Set Quick Reference](book/appendix/a1-isa-quick-reference.qmd)** — Living desk-reference card for register conventions, `struct bpf_insn` fields, and exact `Byte 0` hex tables (currently covering Chapters 1–4; expanded as new encodings arrive).
+* **[Appendix I: eBPF Instruction Set Quick Reference](book/appendix/a1-isa-quick-reference.qmd)** — Living desk-reference card for register conventions, `struct bpf_insn` fields, `LD_IMM64` Map relocation subtypes, and exact `Byte 0` hex tables (currently covering Chapters 1–9; expanded as new encodings arrive).
 * **Appendix II: Linux `kernel/bpf/` Source File Map** — File-by-file guide and key data-structure cross-reference for Linux 6.x.

@@ -1,6 +1,6 @@
 ---
 title: "A1. ISA Quick Reference"
-subtitle: "Backmatter · Living Desk Card (RFC 9669 & Linux UAPI, Chapters 1–4)"
+subtitle: "Backmatter · Living Desk Card (RFC 9669 & Linux UAPI, Chapters 1–9)"
 ---
 
 ::: {.epigraph}
@@ -9,7 +9,7 @@ A desk-side reference aligned with **IETF RFC 9669** (*BPF Instruction Set Archi
 
 ::: {.aside}
 **A living appendix**  
-This card grows alongside our progress. Right now it covers **only the foundational ISA from Chapters 1–4**. Map relocations, atomic ops, subprogram calls, and CPUv4 extensions will be appended into Section A1.6 as soon as we build them in later parts.
+This card grows alongside our progress. Right now it covers **the foundational ISA and Map relocation encodings from Chapters 1–9**. Atomic ops, subprogram calls, and CPUv4 extensions will be appended into Section A1.6 as soon as we build them in later parts.
 :::
 
 Whenever you are hand-decoding hex bytes, writing our disassembler in Chapter 5, crafting raw `struct bpf_insn` programs in Part II, or building our `minibpf` interpreter in Part IV, keep this page open beside your editor.
@@ -115,6 +115,14 @@ To load a full 64-bit value, `LD_IMM64` (`opcode = 0x18`) appends a second 64-bi
   64-bit value:  dst = ((u64)(u32)next_imm << 32) | (u32)imm
   Next PC     :  i + 2
 ```
+
+When `src_reg` (`src`) is non-zero, `LD_IMM64` acts as a load-time relocation instruction rewritten by `resolve_pseudo_ldimm64()` during `BPF_PROG_LOAD` (RFC 9669 §5.4.1, introduced in Chapter 9):
+
+| `src_reg` | UAPI Name | `insn[i].imm` | `insn[i+1].imm` | In-Kernel Rewrite & Verifier Type |
+| :--- | :--- | :--- | :--- | :--- |
+| **`0x0`** | *(plain 64-bit constant)* | `imm[31:0]` | `imm[63:32]` | 64-bit scalar number (`SCALAR_VALUE`) |
+| **`0x1`** | `BPF_PSEUDO_MAP_FD` | `map_fd` | `0` | `struct bpf_map *` (`CONST_PTR_TO_MAP`) |
+| **`0x2`** | `BPF_PSEUDO_MAP_VALUE` | `map_fd` | `byte_offset` | `&map_val[0] + byte_offset` (`PTR_TO_MAP_VALUE`) |
 
 ### The Eight Instruction Classes (`opcode & 0x07` — RFC 9669 §3.3)
 
@@ -240,7 +248,6 @@ Regular `BPF_MEM` (`0x60`) opcodes (note that `LDX` zero-extends 8-, 16-, and 32
 
 To keep this reference clear of premature buzzwords, the remaining RFC 9669 extensions will appear here as we build them:
 
-* **Part II (Maps — RFC 9669 §5.4.1)**: `LD_IMM64` non-zero `src_reg` subtypes (`BPF_PSEUDO_MAP_FD = 1`, `BPF_PSEUDO_MAP_VALUE = 2`) for kernel Map addresses.
 * **Part II & IV (Atomics — RFC 9669 §5.3)**: `BPF_ATOMIC` (`0xc0`) multi-CPU memory updates (`ADD`, `OR`, `AND`, `XOR`, `XCHG`, `CMPXCHG`, `BPF_FETCH`).
 * **Part IV (Program-Local Calls — RFC 9669 §4.3.2)**: `BPF_CALL` (`0x85`) with `src_reg = 1` (`BPF_PSEUDO_CALL`) for calling BPF subprograms by PC-relative offset.
 * **Part IV & VI (CPUv4 / Conformance Extensions)**: Signed division/modulo (`SDIV`/`SMOD` with `off = 1`), sign-extending register moves (`MOVSX` with `off = 8/16/32`), sign-extending memory loads (`BPF_MEMSX = 0x80`), 32-bit-offset `JA` (`0x06`), and `bpf_arena` pointer casts.

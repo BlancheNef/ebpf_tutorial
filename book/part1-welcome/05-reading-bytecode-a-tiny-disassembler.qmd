@@ -36,7 +36,7 @@ Best of all, neither tool is a throwaway toy. Both mirror real files inside the 
 
 ## 5.1 Taming Curly Braces: Kernel-Style Builder Macros
 
-How do Linux kernel developers themselves write raw bytecode inside kernel self-tests and internal trampolines? They use a set of clean C99 helper macros defined in `include/linux/filter.h`. Because `filter.h` is an internal kernel header (not installed under `/usr/include/linux/`), let’s craft our own clean, self-contained version in `code/ch05/bpf_insn_macros.h` using the **exact same macro names and argument order** as the Linux kernel.
+How do Linux kernel developers themselves write raw bytecode inside kernel self-tests and internal trampolines? They use a set of clean C99 helper macros defined in `include/linux/filter.h`. Because `filter.h` is an internal kernel header (not installed under `/usr/include/linux/`), let’s start a shared header directory at `code/include/` and craft our own clean, self-contained **`code/include/bpf_insn_macros.h`** using the **exact same macro names and argument order** as the Linux kernel. Every chapter from here on can include it directly via `-I../include`.
 
 ### 5.1.1 A tiny C99 gem: Compound literals
 
@@ -50,7 +50,7 @@ Think of `(struct bpf_insn){ ... }` as creating an unnamed `struct bpf_insn` val
 
 With compound literals in hand, our move and math macros (`ALU64` and `ALU`) shrink seven lines of boilerplate down to one crisp line:
 
-```{.c snippet="code/ch05/bpf_insn_macros.h" region="macro-alu-mov" location="code/ch05/bpf_insn_macros.h" note="One-line C99 compound-literal macros for 64-bit and 32-bit moves and math"}
+```{.c snippet="code/include/bpf_insn_macros.h" region="macro-alu-mov" location="code/include/bpf_insn_macros.h" note="One-line C99 compound-literal macros for 64-bit and 32-bit moves and math"}
 ```
 
 ::: {.aside}
@@ -64,7 +64,7 @@ Look how readable that already is: `BPF_MOV64_REG(BPF_REG_6, BPF_REG_1)` reads a
 
 Next come standard `[reg + off]` memory loads and stores (`BPF_LDX_MEM`, `BPF_STX_MEM`, `BPF_ST_MEM`), followed by a clever macro for our double-wide 16-byte instruction `LD_IMM64`:
 
-```{.c snippet="code/ch05/bpf_insn_macros.h" region="macro-mem-ldimm64" location="code/ch05/bpf_insn_macros.h" note="Memory load/store macros and the two-slot comma-separated BPF_LD_IMM64 macro"}
+```{.c snippet="code/include/bpf_insn_macros.h" region="macro-mem-ldimm64" location="code/include/bpf_insn_macros.h" note="Memory load/store macros and the two-slot comma-separated BPF_LD_IMM64 macro"}
 ```
 
 Look closely at the comma right in the middle of `BPF_LD_IMM64_RAW`!
@@ -80,7 +80,7 @@ Just keep one thing in mind whenever you drop `BPF_LD_IMM64(...)` into a program
 
 Finally, we add branches (`target = PC + 1 + OFF`), helper calls, and `exit`:
 
-```{.c snippet="code/ch05/bpf_insn_macros.h" region="macro-jmp-call" location="code/ch05/bpf_insn_macros.h" note="Control-flow macros matching Linux's include/linux/filter.h"}
+```{.c snippet="code/include/bpf_insn_macros.h" region="macro-jmp-call" location="code/include/bpf_insn_macros.h" note="Control-flow macros matching Linux's include/linux/filter.h"}
 ```
 
 ---

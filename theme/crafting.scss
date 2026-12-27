@@ -258,10 +258,9 @@ main.content section > p {
 }
 
 // Calm, borderless inline code pills that blend into Libertine prose
-main.content p code,
-main.content li code,
-main.content td code,
-.margin-aside code {
+// Uses `:not(pre) > code` so fenced code blocks inside list items stay untouched.
+main.content :not(pre) > code,
+.margin-aside :not(pre) > code {
   font-family: $font-family-monospace;
   font-size: 0.81em;
   font-weight: 400;
@@ -270,6 +269,10 @@ main.content td code,
   background-color: $code-bg;
   color: $code-color;
   border: none;
+  white-space: normal;
+  overflow-wrap: break-word;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   font-feature-settings: "liga" 0, "calt" 0;
 }
 

@@ -87,7 +87,7 @@ Notice why we copied `R2` into `R4` before adding `16`:
 
 ## 7.3 Writing a 14-Instruction Packet Rewriter
 
-Using our Chapter 5 macros (`../ch05/bpf_insn_macros.h`), let’s assemble the complete 14-instruction XDP packet inspector and in-place rewriter inside `code/ch07/test_run_lab.c`:
+Using our shared instruction macros (`bpf_insn_macros.h`, included through `raw_bpf.h`), let’s assemble the complete 14-instruction XDP packet inspector and in-place rewriter inside `code/ch07/test_run_lab.c`:
 
 ```{.c snippet="code/ch07/test_run_lab.c" region="xdp-packet-prog" location="code/ch07/test_run_lab.c · main()" note="Load data/data_end, prove 16 safe bytes, edit byte 14 in place, and return XDP_PASS or XDP_DROP"}
 ```
@@ -111,9 +111,9 @@ Now let’s see how User Space drives this program and measures its speed. Figur
 [Figure 7.1 — Inside `BPF_PROG_TEST_RUN`: User Space crosses into Ring 0 once, while `net/bpf/test_run.c` builds a real `struct xdp_buff`, runs the JIT-compiled code `repeat` times in a tight timed loop, and copies the edited packet and average nanosecond duration back out.]{.figure-caption}
 :::
 
-Look at the helper function `run_xdp_test()` we write in `code/ch07/test_run_lab.c` to wrap `union bpf_attr.test`:
+Let’s add a clean `raw_bpf_prog_test_run()` helper to `code/include/raw_bpf.h` so both this chapter and future chapters can run and time loaded programs in one call:
 
-```{.c snippet="code/ch07/test_run_lab.c" region="test-run-helper" location="code/ch07/test_run_lab.c · run_xdp_test()" note="Pack data_in, data_out, and repeat into union bpf_attr.test and invoke BPF_PROG_TEST_RUN"}
+```{.c snippet="code/include/raw_bpf.h" region="raw-bpf-test-run" location="code/include/raw_bpf.h · raw_bpf_prog_test_run()" note="Pack data_in, data_out, and repeat into union bpf_attr.test and invoke BPF_PROG_TEST_RUN"}
 ```
 
 ::: {.aside}
@@ -197,7 +197,7 @@ Two kernel functions worked together to make our 14-instruction test work:
 ## Challenges
 
 1. **Remove the bounds check**: In `code/ch07/test_run_lab.c`, replace instruction `4` (`BPF_JMP_REG(BPF_JGT, ...)`) with a harmless no-op move like `BPF_MOV64_REG(BPF_REG_4, BPF_REG_4)` so the program no longer jumps away when `r4 > r3`. Recompile and run `sudo ./code/ch07/test_run_lab`. Which exact instruction (`5`?) does the Verifier reject, and what error message does it print in `log_buf`?
-2. **Trigger the `ETH_HLEN` guard**: Change `uint8_t short_pkt[14]` to `uint8_t tiny_pkt[10]` (`10` bytes, smaller than the 14-byte Ethernet minimum) and check the return value and `errno` of `run_xdp_test()`. Confirm that `net/bpf/test_run.c` rejects it with `EINVAL` before our eBPF bytecode runs.
+2. **Trigger the `ETH_HLEN` guard**: Change `uint8_t short_pkt[14]` to `uint8_t tiny_pkt[10]` (`10` bytes, smaller than the 14-byte Ethernet minimum) and check the return value and `errno` of `raw_bpf_prog_test_run()`. Confirm that `net/bpf/test_run.c` rejects it with `EINVAL` before our eBPF bytecode runs.
 3. **Watch cumulative in-place edits across `repeat`!**: Look closely at the benchmark call (`repeat = 100000`) on `valid_pkt`. Inside `net/bpf/test_run.c`, does the kernel reset `xdp_buff` back to the original `data_in` bytes before *each* of the 100,000 iterations, or do all 100,000 runs modify the *same* in-kernel packet buffer (`pkt[14] += pkt[15]` 100,000 times mod 256)? Print `out_buf[14]` right after the `100,000`-run benchmark in `test_run_lab.c` to find out!
 :::
 

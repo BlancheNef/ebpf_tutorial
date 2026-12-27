@@ -1,6 +1,6 @@
-// code/ch05/bpf_insn_macros.h
+// code/include/bpf_insn_macros.h
 // Clean, kernel-compatible C99 instruction-builder macros modeled directly on
-// Linux's include/linux/filter.h. Reused throughout Part II for raw bytecode programs.
+// Linux's include/linux/filter.h. Shared across chapters via `-I../include`.
 #ifndef CRAFTING_EBPF_INSN_MACROS_H
 #define CRAFTING_EBPF_INSN_MACROS_H
 
@@ -70,6 +70,12 @@
 
 #define BPF_LD_IMM64(DST, IMM64) BPF_LD_IMM64_RAW(DST, 0, IMM64)
 //< snippet: macro-mem-ldimm64
+
+//> snippet: macro-ld-map-fd
+/* Pseudo LD_IMM64 (`src_reg = 1`): kernel replaces `MAP_FD` with `struct bpf_map *`! */
+#define BPF_LD_MAP_FD(DST, MAP_FD) \
+    BPF_LD_IMM64_RAW(DST, BPF_PSEUDO_MAP_FD, (uint32_t)(MAP_FD))
+//< snippet: macro-ld-map-fd
 
 //> snippet: macro-jmp-call
 /* Unconditional & conditional branches (`target = PC + 1 + OFF`), helper calls, exit */

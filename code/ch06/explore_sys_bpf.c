@@ -4,21 +4,11 @@
 //   2. Testing union bpf_attr tail-zeroing compatibility (bpf_check_uarg_tail_zero)
 //   3. Inspecting anon_inode:bpf-prog, bpf_prog_info, and bpffs pinning (under sudo)
 #define _GNU_SOURCE
-#include "../ch05/bpf_insn_macros.h"
-#include <errno.h>
-#include <linux/bpf.h>
+#include "raw_bpf.h"
 #include <linux/capability.h>
 #include <linux/magic.h>
-#include <stdint.h>
 #include <stdio.h>
-#include <string.h>
-#include <sys/syscall.h>
 #include <sys/vfs.h>
-#include <unistd.h>
-
-static int sys_bpf(enum bpf_cmd cmd, void *attr, unsigned int size) {
-    return (int)syscall(__NR_bpf, cmd, attr, size);
-}
 
 //> snippet: check-caps
 /* Read the 64-bit effective capability mask (CapEff) from /proc/self/status. */
@@ -66,7 +56,7 @@ static void demo_uarg_tail_zero(const struct bpf_insn *insns, uint32_t insn_cnt)
     printf("[2] Testing union bpf_attr Version Compatibility (extra +32 bytes):\n");
 
     /* Case A: Extra 32 tail bytes are all 0 -> passes bpf_check_uarg_tail_zero()! */
-    int fd = sys_bpf(BPF_PROG_LOAD, &padded, sizeof(padded));
+    int fd = raw_sys_bpf(BPF_PROG_LOAD, &padded, sizeof(padded));
     if (fd >= 0) {
         printf("    Case A (zeroed tail)   : accepted! (fd = %d)\n", fd);
         close(fd);
@@ -77,7 +67,7 @@ static void demo_uarg_tail_zero(const struct bpf_insn *insns, uint32_t insn_cnt)
 
     /* Case B: Set 1 non-zero byte in the unknown tail -> kernel MUST return E2BIG! */
     padded.extra_future_fields[7] = 0x01;
-    fd = sys_bpf(BPF_PROG_LOAD, &padded, sizeof(padded));
+    fd = raw_sys_bpf(BPF_PROG_LOAD, &padded, sizeof(padded));
     if (fd < 0) {
         printf("    Case B (non-zero tail) : rejected immediately with %s (errno=%d: %s)\n",
                errno == E2BIG ? "E2BIG" : "error", errno, strerror(errno));
@@ -89,15 +79,9 @@ static void demo_uarg_tail_zero(const struct bpf_insn *insns, uint32_t insn_cnt)
 
 //> snippet: inspect-fd-and-pin
 static void demo_fd_info_and_pinning(const struct bpf_insn *insns, uint32_t insn_cnt) {
-    union bpf_attr load_attr;
-    memset(&load_attr, 0, sizeof(load_attr));
-    load_attr.prog_type = BPF_PROG_TYPE_SOCKET_FILTER;
-    load_attr.insn_cnt  = insn_cnt;
-    load_attr.insns     = (uint64_t)(uintptr_t)insns;
-    load_attr.license   = (uint64_t)(uintptr_t)"GPL";
-    strncpy(load_attr.prog_name, "ch06_probe", sizeof(load_attr.prog_name) - 1);
-
-    int prog_fd = sys_bpf(BPF_PROG_LOAD, &load_attr, sizeof(load_attr));
+    int prog_fd = raw_bpf_prog_load(BPF_PROG_TYPE_SOCKET_FILTER,
+                                    insns, insn_cnt, "ch06_probe",
+                                    0, NULL, 0);
     if (prog_fd < 0) {
         printf("\n[3] Live FD & Pinning Demo skipped (needs CAP_BPF; run with `sudo`).\n");
         return;
@@ -117,7 +101,7 @@ static void demo_fd_info_and_pinning(const struct bpf_insn *insns, uint32_t insn
     info_attr.info.bpf_fd   = (uint32_t)prog_fd;
     info_attr.info.info_len = sizeof(info);
     info_attr.info.info     = (uint64_t)(uintptr_t)&info;
-    sys_bpf(BPF_OBJ_GET_INFO_BY_FD, &info_attr, sizeof(info_attr));
+    raw_sys_bpf(BPF_OBJ_GET_INFO_BY_FD, &info_attr, sizeof(info_attr));
 
     printf("\n[3] Loaded Program Inside Ring 0:\n");
     printf("    file descriptor : fd = %d -> %s\n", prog_fd, len >= 0 ? target : "?");
@@ -136,14 +120,14 @@ static void demo_fd_info_and_pinning(const struct bpf_insn *insns, uint32_t insn
         pin_attr.pathname = (uint64_t)(uintptr_t)pin_path;
         pin_attr.bpf_fd   = (uint32_t)prog_fd;
 
-        if (sys_bpf(BPF_OBJ_PIN, &pin_attr, sizeof(pin_attr)) == 0) {
+        if (raw_sys_bpf(BPF_OBJ_PIN, &pin_attr, sizeof(pin_attr)) == 0) {
             close(prog_fd); /* Original FD is now closed, yet refcnt stays 1 via pin! */
             prog_fd = -1;
 
             union bpf_attr get_attr;
             memset(&get_attr, 0, sizeof(get_attr));
             get_attr.pathname = (uint64_t)(uintptr_t)pin_path;
-            int reopened_fd = sys_bpf(BPF_OBJ_GET, &get_attr, sizeof(get_attr));
+            int reopened_fd = raw_sys_bpf(BPF_OBJ_GET, &get_attr, sizeof(get_attr));
             printf("\n[4] Pinning in bpffs (magic 0x%lx at /sys/fs/bpf):\n",
                    (unsigned long)sfs.f_type);
             printf("    Pinned to %s, closed original FD, reopened as fd = %d!\n",

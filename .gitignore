@@ -6,7 +6,10 @@ code/ch05/tiny_disasm
 code/ch06/explore_sys_bpf
 code/ch07/test_run_lab
 code/ch08/verifier_conversations
+code/ch09/maps_and_relocs
 *.o
+__pycache__/
+*.pyc
 _book/
 .quarto/
 

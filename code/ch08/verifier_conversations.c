@@ -6,7 +6,7 @@
 //   Case 4: Buggy loop (forgot `r1 -= 1`)          -> rejected ("infinite loop detected at insn 2")
 //   Case 5: Bounded 3-step loop + 4-byte stack slot-> APPROVED ("fp-8=mmmm????") & returns R0 = 30!
 #define _GNU_SOURCE
-#include "../include/raw_bpf.h"
+#include "raw_bpf.h"
 #include <stdio.h>
 
 struct verifier_case {
@@ -138,7 +138,8 @@ int main(void) {
         } else {
             uint8_t dummy_pkt[14] = {0};
             uint32_t retval = 0;
-            raw_bpf_prog_test_run(fd, dummy_pkt, sizeof(dummy_pkt), &retval);
+            raw_bpf_prog_test_run(fd, dummy_pkt, sizeof(dummy_pkt),
+                                  NULL, NULL, 1, &retval, NULL);
             printf("  Result : APPROVED! (fd=%d) -> Executed in Ring 0, R0 = %u\n",
                    fd, retval);
             printf("  Verifier Transcript (log_level=2):\n%s", log_buf);

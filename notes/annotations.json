@@ -144,6 +144,18 @@
       "color": "amber",
       "createdAt": "2026-12-24T09:46:03.370Z",
       "updatedAt": "2026-12-24T09:46:03.370Z"
+    },
+    {
+      "id": "ann_my5jodcy_0ndie",
+      "page": "book/part2-raw-ebpf/09-persistent-state-array-and-hash-maps.html",
+      "chapterTitle": "9. Persistent State: Array & Hash Maps",
+      "quote": "bogus",
+      "prefix": "d_relocs.c, we test all three steps—",
+      "suffix": " FD 999, valid array_fd at log_level",
+      "note": "假冒的，伪造的",
+      "color": "amber",
+      "createdAt": "2026-12-27T07:46:30.177Z",
+      "updatedAt": "2026-12-27T07:46:30.177Z"
     }
   ]
 }

@@ -146,9 +146,12 @@ Linux includes a tiny, RAM-only virtual filesystem called **`bpffs`** (implement
 
 ## 6.5 Hands-On: Inspecting FDs, Kernel Info, and Pinning
 
-Let’s put all four pieces together in `code/ch06/explore_sys_bpf.c` (reusing our Chapter 5 macros from `../ch05/bpf_insn_macros.h`!).
+Before we run our experiment, notice that calling `syscall(__NR_bpf, ...)` and loading a `struct bpf_insn[]` array are operations we will use in every single chapter of Part II. Just as Chapter 5 placed our instruction macros in `code/include/bpf_insn_macros.h`, let’s place two small helpers—`raw_sys_bpf()` and `raw_bpf_prog_load()`—into **`code/include/raw_bpf.h`**, and add new commands to that header as we learn them:
 
-In `demo_fd_info_and_pinning()`, once `BPF_PROG_LOAD` returns `prog_fd`, we do three things:
+```{.c snippet="code/include/raw_bpf.h" region="raw-bpf-load" location="code/include/raw_bpf.h" note="Shared zero-dependency helpers for raw sys_bpf() and BPF_PROG_LOAD"}
+```
+
+Now let’s put all four pieces of this chapter together in `code/ch06/explore_sys_bpf.c`. In `demo_fd_info_and_pinning()`, once `raw_bpf_prog_load()` returns `prog_fd`, we do three things:
 
 1. Call `readlink("/proc/self/fd/<prog_fd>", ...)` to see `anon_inode:bpf-prog` live;
 2. Call `sys_bpf(BPF_OBJ_GET_INFO_BY_FD, ...)` to ask the kernel for our program’s system-wide `id`, `name`, post-Verifier `xlated_prog_len` (16 bytes), and native `jited_prog_len` (how many bytes of real x86-64 CPU machine code the JIT emitted!);

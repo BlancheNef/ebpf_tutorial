@@ -17,20 +17,13 @@ Catching those bugs *before* the program is allowed to run is the job of the **L
 
 Many newcomers fear Verifier error messages because a large Clang-compiled program can dump hundreds of lines of register state onto the screen at once. When you talk to the Verifier using tiny 2- to 8-instruction hand-written programs, that fear disappears: **a Verifier log is simply a clear, line-by-line diary of what the kernel knows about your virtual CPU after each instruction.**
 
-In this chapter, we will start our shared Part II C header (`code/include/raw_bpf.h`), learn to read `log_level = 2` transcripts fluently, and hold five short conversations with the Verifier—four deliberate mistakes that Ring 0 catches immediately, followed by a working bounded loop that proves modern eBPF *does* allow loops!
+In this chapter, we will turn up `raw_bpf_prog_load()`’s diagnostic volume to **`log_level = 2`**, learn to read Verifier transcripts line by line, and hold five short conversations with Ring 0—four small mistakes that the Verifier catches immediately, followed by a working bounded loop that proves modern eBPF *does* allow loops.
 
 ---
 
-## 8.1 Starting Our Shared Raw Toolkit (`raw_bpf.h`)
+## 8.1 How to Read a `log_level = 2` Transcript
 
-Look back at Chapters 6 and 7: in both chapters, we wrote small C helper functions around `syscall(__NR_bpf, ...)` to load bytecode and run tests.
-
-Instead of copying those wrappers into every file from Chapter 8 through Chapter 13, let’s place them once into a clean shared header named **`code/include/raw_bpf.h`**. Across the rest of Part II, we will add one small helper at a time to `raw_bpf.h`—Maps in Chapter 9, Ring Buffers in Chapter 12, and live event hooks in Chapter 13—until they come together in Chapter 13 to power **`rawmon`**, our zero-Clang, zero-`libbpf` live kernel monitor.
-
-Here are the first three building blocks inside `code/include/raw_bpf.h`:
-
-```{.c snippet="code/include/raw_bpf.h" region="raw-bpf-core-helpers" location="code/include/raw_bpf.h" note="Shared zero-dependency helpers for raw sys_bpf(), BPF_PROG_LOAD (with Verifier logs), and BPF_PROG_TEST_RUN"}
-```
+Back in Chapter 6, our `raw_bpf_prog_load()` helper in `code/include/raw_bpf.h` accepted three optional diagnostic arguments: `log_level`, `log_buf`, and `log_size`. Throughout this chapter, we pass **`log_level = 2`** (`BPF_LOG_LEVEL2`) so we can watch the Verifier’s step-by-step reasoning not only when it rejects bad code, but also when it *approves* valid code.
 
 ::: {.aside}
 **The three `log_level` settings**  
@@ -39,12 +32,6 @@ Inside `kernel/bpf/log.c`, `attr.log_level` controls how much the Verifier talks
 `1` prints a log *only* if verification fails;
 `2` (`BPF_LOG_LEVEL2`) prints every explored instruction and state change even when verification **succeeds**!
 :::
-
-Notice the `log_level`, `log_buf`, and `log_size` arguments on `raw_bpf_prog_load()`. Throughout this chapter, we pass **`log_level = 2`** (`BPF_LOG_LEVEL2`) so we can watch the Verifier’s step-by-step reasoning not only when it rejects bad code, but also when it *approves* our bounded loop in Case 5.
-
----
-
-## 8.2 How to Read a `log_level = 2` Transcript
 
 Before we run our five programs, let’s learn the layout of a modern Linux 6.x Verifier transcript (formatted by `print_insn_state()` and `print_verifier_state()` inside **`kernel/bpf/log.c`**). Figure 8.1 labels every piece of a real transcript line.
 
@@ -77,9 +64,9 @@ If you read older blog posts from Linux 5.x, you may see lines like `R1_w=inv3` 
 
 ---
 
-## 8.3 Five Small Conversations (`verifier_conversations.c`)
+## 8.2 Five Small Conversations (`verifier_conversations.c`)
 
-Now let’s put those four rules to work! Inside `code/ch08/verifier_conversations.c`, we build five tiny programs using our Chapter 5 macros: four programs with a single deliberate mistake each, and a fifth program that runs a valid 3-step loop and uses the stack:
+Now let’s put those four rules to work! Inside `code/ch08/verifier_conversations.c` (which simply includes `"raw_bpf.h"`), we build five tiny programs: four programs with a single deliberate mistake each, and a fifth program that runs a valid 3-step loop and uses the stack:
 
 ```{.c snippet="code/ch08/verifier_conversations.c" region="five-verifier-cases" location="code/ch08/verifier_conversations.c · main()" note="Four targeted safety violations (Cases 1–4) plus one approved bounded loop with stack tracking (Case 5)"}
 ```

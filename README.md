@@ -26,7 +26,7 @@ ebpf_learning/
 │   ├── part2-raw-ebpf/                # Part II: Speaking Raw eBPF to Ring 0
 │   └── part3-minibpf-and-kernel/      # Parts III–VI: Loaders, minibpf, Verifier & JIT
 ├── code/
-│   ├── include/                       # Shared Part II raw sys_bpf() toolkit (raw_bpf.h -> rawmon)
+│   ├── include/                       # Shared headers: bpf_insn_macros.h (Ch 5+) & raw_bpf.h (Ch 6+)
 │   ├── ch01/                          # Ch 1: 16-byte raw sys_bpf() probe (knock_bpf.c)
 │   ├── ch02/                          # Ch 2: Live kernel territory surveyor (survey_territory.c)
 │   ├── ch03/                          # Ch 3: Virtual CPU register & 512B stack model (toy_cpu.c)
@@ -34,7 +34,8 @@ ebpf_learning/
 │   ├── ch05/                          # Ch 5: Builder macros & disassembler (tiny_disasm.c)
 │   ├── ch06/                          # Ch 6: sys_bpf() gates, capabilities, FDs & pinning (explore_sys_bpf.c)
 │   ├── ch07/                          # Ch 7: XDP bounds check & Ring 0 benchmark (test_run_lab.c)
-│   └── ch08/                          # Ch 8: Five log_level=2 Verifier conversations (verifier_conversations.c)
+│   ├── ch08/                          # Ch 8: Five log_level=2 Verifier conversations (verifier_conversations.c)
+│   └── ch09/                          # Ch 9: Array/Hash Maps & BPF_PSEUDO_MAP_FD relocations (maps_and_relocs.c)
 ├── filters/
 │   └── snippet.lua                    # Build-time source-synced C snippet extractor
 └── theme/                             # Bundled Libertine / Biolinum / JetBrains Mono & SCSS
@@ -42,18 +43,17 @@ ebpf_learning/
 
 ## Building & Running
 
-Compile and run the zero-dependency C companion programs:
+Compile and run the zero-dependency C companion programs (either one chapter at a time or all at once):
 
 ```bash
+# Build and run a single chapter (e.g., ch01, ch08, ch09, ...):
 make -C code/ch01 run
-make -C code/ch02 run
-make -C code/ch03 run
-make -C code/ch04 run
-make -C code/ch05 run
-make -C code/ch06 run
-make -C code/ch07 run
-make -C code/ch08 run
+
+# Compile and run every chapter's unprivileged check at once:
+make test-code
 ```
+
+*(Chapters that load live bytecode or create Maps in Ring 0 print the exact `sudo ./code/chXX/...` command when `CAP_BPF` is required.)*
 
 Render the Quarto HTML book into `_book/`:
 

@@ -2,16 +2,19 @@ QUARTO ?= $(shell command -v quarto 2>/dev/null || echo "$$HOME/.local/bin/quart
 PORT   ?= 4242
 CHECK  ?= $(HOME)/.gemini/config/skills/crafting-book/scripts/check_book.py
 
-.PHONY: help build preview serve open check clean
+CHAPTER_DIRS := $(sort $(patsubst %/Makefile,%,$(wildcard code/ch*/Makefile)))
+
+.PHONY: help build preview serve open check test-code clean
 
 help:
 	@echo "Crafting Book commands:"
-	@echo "  make build    - Render the Quarto book into _book/"
-	@echo "  make preview  - Start Quarto live-reload preview on port $(PORT) (WSL-friendly)"
-	@echo "  make serve    - Serve already-rendered _book/ via Python HTTP server on port $(PORT)"
-	@echo "  make open     - Open http://localhost:$(PORT)/ in your browser (Windows browser on WSL)"
-	@echo "  make check    - Render and run crafting-book integrity checks"
-	@echo "  make clean    - Remove generated _book/ and .quarto/ artifacts"
+	@echo "  make build      - Render the Quarto book into _book/"
+	@echo "  make preview    - Start Quarto live-reload preview on port $(PORT) (WSL-friendly)"
+	@echo "  make serve      - Serve already-rendered _book/ via Python HTTP server on port $(PORT)"
+	@echo "  make open       - Open http://localhost:$(PORT)/ in your browser (Windows browser on WSL)"
+	@echo "  make test-code  - Compile and run all companion C programs under code/ch*/"
+	@echo "  make check      - Render and run crafting-book integrity checks"
+	@echo "  make clean      - Remove generated _book/, .quarto/, and compiled C binaries"
 
 build:
 	"$(QUARTO)" render
@@ -47,5 +50,13 @@ check:
 		"$(QUARTO)" render; \
 	fi
 
+test-code:
+	@for dir in $(CHAPTER_DIRS); do \
+		$(MAKE) --no-print-directory -C "$$dir" run || exit 1; \
+	done
+
 clean:
+	@for dir in $(CHAPTER_DIRS); do \
+		$(MAKE) --no-print-directory -C "$$dir" clean; \
+	done
 	rm -rf _book .quarto

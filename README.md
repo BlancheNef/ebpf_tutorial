@@ -35,7 +35,8 @@ ebpf_learning/
 │   ├── ch06/                          # Ch 6: sys_bpf() gates, capabilities, FDs & pinning (explore_sys_bpf.c)
 │   ├── ch07/                          # Ch 7: XDP bounds check & Ring 0 benchmark (test_run_lab.c)
 │   ├── ch08/                          # Ch 8: Five log_level=2 Verifier conversations (verifier_conversations.c)
-│   └── ch09/                          # Ch 9: Array/Hash Maps & BPF_PSEUDO_MAP_FD relocations (maps_and_relocs.c)
+│   ├── ch09/                          # Ch 9: Array/Hash Maps & BPF_PSEUDO_MAP_FD relocations (maps_and_relocs.c)
+│   └── ch10/                          # Ch 10: Helper ABI, R6 survival & NULL refinement (helpers_and_null_refinement.c)
 ├── filters/
 │   └── snippet.lua                    # Build-time source-synced C snippet extractor
 └── theme/                             # Bundled Libertine / Biolinum / JetBrains Mono & SCSS

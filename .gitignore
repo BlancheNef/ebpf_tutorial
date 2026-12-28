@@ -13,6 +13,7 @@ code/ch11/concurrency_and_percpu
 __pycache__/
 *.pyc
 _book/
+/reviews/
 .quarto/
 
 /.quarto/

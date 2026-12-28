@@ -1,6 +1,9 @@
 ---
 title: "Preface"
 subtitle: "From Raw Bytecode to Linux Kernel Internals and Research Frontiers"
+reviewer: "GPT 6.3 Astra"
+template-partials:
+  - theme/title-metadata.html
 ---
 
 ::: {.epigraph}

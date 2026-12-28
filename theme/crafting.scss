@@ -13,17 +13,18 @@ $border-subtle: #e2e8f0;
 $border-strong: #cbd5e1;
 $text-muted: #57606a;
 $surface-sidebar: #f8fafc;
-$surface-code: #f6f8fa;
-$surface-note: #f8fafc;
+$surface-code: #faf8f5;
+$code-block-bg: $surface-code;
 $surface-kernel: #f3f7fc;
 
-// Requested typography trio:
-// - Serif prose: Linux Libertine O
-// - Humanist sans UI / headings / asides: Linux Biolinum O
-// - Code: JetBrains Mono
+// Book typography:
+// - Serif prose: Crimson Text with Linux Libertine O as a fallback
+// - Humanist sans UI and headings: Linux Biolinum O
+// - Code: Source Code Pro
 $font-family-serif: "Linux Libertine O", Georgia, "Times New Roman", serif;
+$font-family-prose: "Crimson Text", $font-family-serif;
 $font-family-sans-serif: "Linux Biolinum O", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-$font-family-monospace: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+$font-family-monospace: "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
 $font-family-base: $font-family-serif;
 $headings-font-family: $font-family-sans-serif;
@@ -35,6 +36,12 @@ $grid-breakpoints: (
   xs: 0, sm: 576px, md: 992px, lg: 1345px, xl: 1440px, xxl: 1600px
 );
 $grid-page-gutter: 1rem;
+
+// Expand Quarto's three flexible tracks, keeping its named grid lines for
+// figures, side notes and code captions. The outer tracks stay unchanged.
+$grid-float-wide-slim-sidebar-seg2: minmax(54px, calc(var(--nav-width, 270px) - 108px));
+$grid-float-wide-slim-body: minmax(450px, var(--prose-track, calc(770px - 2rem)));
+$grid-float-wide-slim-margin-seg2: minmax(56px, calc(var(--note-width, 280px) - 112px));
 
 $code-bg: #f1f5f9;
 $code-color: #1e293b;
@@ -48,6 +55,23 @@ $code-color: #1e293b;
 // Keep the type scale independent of Quarto's default root size.
 html:root {
   font-size: $font-size-root;
+}
+
+// Interpolate in CSS pixels from a laptop window to a large desktop.
+@function wide-size($start, $end) {
+  $slope: quarto-math.div($end - $start, 2240px - 1440px);
+  @return clamp(#{$start}, #{$start} + (100vw - 1440px) * #{$slope}, #{$end});
+}
+
+@include media-breakpoint-up(xl) {
+  html:root {
+    font-size: wide-size($font-size-root, 23.3333px);
+    --nav-width: #{wide-size(270px, 420px)};
+    --prose-track: #{wide-size(733px, 1000px)};
+    --note-width: #{wide-size(280px, 420px)};
+    --block-type: #{wide-size(16.28px, 22px)};
+    --inline-adjustment: #{wide-size(0px, 1.16px)};
+  }
 }
 
 @media (max-width: 767.98px) {
@@ -80,170 +104,182 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-#quarto-sidebar,
-.quarto-secondary-nav,
-.nav-page,
-#TOC {
+.quarto-secondary-nav, .nav-page {
   font-family: $font-family-sans-serif;
+}
+
+.quarto-secondary-nav {
   background-color: $surface-sidebar;
   border-color: $border-subtle;
 }
 
+// Keep the reading grid unchanged and extend only the navigation to the edge.
+$nav-ink: #28313e;
+$nav-link: #b4cdda;
+$nav-accent: #92cee6;
+$nav-rule: #405263;
+
 #quarto-sidebar {
-  border-right: 1px solid $border-subtle;
-  padding-right: 0.25rem;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  background-color: $nav-ink;
+  color: $nav-link;
+  font-family: "Source Sans Pro", $font-family-sans-serif;
+  border: 0;
+  scrollbar-width: thin;
+  scrollbar-color: $nav-rule $nav-ink;
+
+  > * { padding-right: 0; }
+
+  @include media-breakpoint-up(lg) {
+    grid-column: screen-start / body-start;
+    padding-inline: max(1.25rem, (100% - var(--nav-width, 270px)) / 2);
+    height: 100vh;
+  }
+
+  @include media-breakpoint-down(lg) {
+    padding-inline: 1rem;
+    // The compact toolbar already exposes the same search dialog.
+    .sidebar-tools-main { display: none; }
+    .sidebar-menu-container {
+      min-width: 0;
+      white-space: normal;
+    }
+  }
+
+  :focus-visible {
+    outline: 2px solid $nav-accent;
+    outline-offset: 2px;
+  }
+
+  .sidebar-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-block: 0.45rem 0;
+    line-height: 1;
+    font-size: wide-size(16px, 24px);
+
+    > a {
+      color: $nav-accent;
+      font-weight: 600;
+      text-decoration: none;
+      text-transform: uppercase;
+      letter-spacing: 0.21em;
+    }
+
+    > a span {
+      display: block;
+      margin-top: 0.04em;
+      font-size: 2.78em;
+      line-height: 1;
+      letter-spacing: -0.04em;
+      text-transform: none;
+    }
+  }
+
+  .sidebar-tools-main { margin: 0; }
+  #quarto-search {
+    opacity: 1;
+    .aa-DetachedSearchButtonIcon { color: $nav-link; }
+    .aa-DetachedSearchButton:hover .aa-DetachedSearchButtonIcon { color: white; }
+    .aa-SubmitIcon { width: 1rem; height: 1rem; }
+  }
+
+  .sidebar-menu-container {
+    padding-block: 0.8rem 0;
+  }
+
+  .sidebar-section .sidebar-item {
+    margin-block: 0.2rem;
+  }
+
+  .sidebar-item-section {
+    border-top: 1px solid $nav-rule;
+    margin-top: 0.35rem;
+    padding-top: 0.35rem;
+  }
+
+  .sidebar-item-toggle, #toc-title {
+    color: $nav-accent;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.085em;
+    line-height: 1.4;
+  }
+
+  button.sidebar-item-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding-block: 0.35rem;
+    &:hover { color: white; }
+    .bi { font-size: 0.65rem; }
+  }
+
+  ul.sidebar-section {
+    margin: 0.12rem 0 0.4rem;
+    padding: 0;
+  }
+
+  a.sidebar-item-text, #TOC a.nav-link {
+    display: block;
+    padding: 0.32rem 0;
+    color: $nav-link;
+    text-decoration: none;
+    line-height: 1.36;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    transition: color 120ms ease;
+
+    &:hover { color: white; }
+    &.active {
+      color: #ecf8ff;
+      font-weight: 600;
+      position: relative;
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 0.44rem auto 0.44rem -0.6rem;
+        width: 2px;
+        background: $nav-accent;
+      }
+    }
+  }
+
+  a.sidebar-item-text {
+    font-size: wide-size(16px, 21px);
+  }
 }
 
-#quarto-sidebar::-webkit-scrollbar {
-  display: none;
-}
+// Keep the section list visually subordinate to the chapter list.
+#quarto-sidebar #TOC {
+  margin: 0.5rem 0 0;
+  padding: 0.85rem 0 1.5rem;
+  border-top: 1px solid $nav-rule;
+  font-size: 0.8rem;
 
-#quarto-sidebar .sidebar-title {
-  font-family: $font-family-sans-serif;
-  font-weight: 700;
-  font-size: 1.18rem;
-  letter-spacing: -0.015em;
-  color: #0f172a;
-}
+  #toc-title { margin-bottom: 0.35rem; }
 
-#quarto-sidebar .sidebar-title a {
-  color: #0f172a;
-  text-decoration: none;
-}
+  ul {
+    padding: 0;
+    margin: 0;
+    list-style: none;
+  }
 
-#quarto-sidebar .sidebar-search {
-  margin-bottom: 0.75rem;
-}
+  a.nav-link {
+    margin: 0;
+    border: 0;
+    padding-block: 0.24rem;
+    font-size: inherit;
+    // Quarto sets both states to the light theme's link color with !important.
+    &.active, &:hover { color: #ecf8ff !important; }
+  }
 
-// Tier 1: Part headers ONLY (never leak uppercase/bold into child chapters!)
-#quarto-sidebar li.sidebar-item-section {
-  margin-top: 0.72rem;
-  padding-top: 0.62rem;
-  border-top: 1px solid #e6ebf1;
-}
-
-#quarto-sidebar li.sidebar-item-section > .sidebar-item-container > .sidebar-item-text,
-#quarto-sidebar li.sidebar-item-section > .sidebar-item-container > .sidebar-item-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 0.18rem 0.35rem 0.28rem 0.35rem;
-  font-size: 0.69rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.09em;
-  color: #64748b;
-  line-height: 1.3;
-}
-
-#quarto-sidebar li.sidebar-item-section > .sidebar-item-container > .sidebar-item-toggle:hover {
-  color: #334155;
-}
-
-#quarto-sidebar li.sidebar-item-section > .sidebar-item-container > .sidebar-item-toggle i.bi {
-  font-size: 0.65rem;
-  color: #94a3b8;
-}
-
-// Tier 2: Chapter links (clean Title Case, regular weight, subtle tree rail)
-#quarto-sidebar ul.sidebar-section {
-  margin: 0.18rem 0 0.25rem 0.42rem;
-  padding-left: 0.48rem;
-  border-left: 1px solid #dde5ee;
-}
-
-#quarto-sidebar .sidebar-item-container {
-  margin-bottom: 0.1rem;
-}
-
-#quarto-sidebar a.sidebar-item-text {
-  display: block;
-  padding: 0.24rem 0.55rem;
-  border-radius: 6px;
-  font-size: 0.83rem;
-  font-weight: 400;
-  text-transform: none;
-  letter-spacing: 0;
-  line-height: 1.36;
-  color: #334155;
-  text-decoration: none;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-#quarto-sidebar a.sidebar-item-text:hover {
-  background-color: #edf2f7;
-  color: #0f172a;
-}
-
-// Active chapter focal pill (clean soft pill, no harsh left bar)
-#quarto-sidebar a.sidebar-item-text.active {
-  background-color: #e6f0fa;
-  color: $accent;
-  font-weight: 700;
-}
-
-// Tier 3: On-this-page Table of Contents (clearly separated secondary block)
-#TOC {
-  margin-top: 1.15rem;
-  padding-top: 0.95rem;
-  padding-right: 0.35rem;
-  border-top: 1px solid #d8e1ec;
-  font-size: 0.76rem;
-  line-height: 1.4;
-}
-
-#TOC h2#toc-title {
-  font-size: 0.66rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: #64748b;
-  margin-bottom: 0.48rem;
-  padding-left: 0.15rem;
-}
-
-#TOC ul {
-  padding-left: 0;
-  margin-bottom: 0;
-  list-style: none;
-}
-
-#TOC > ul {
-  border-left: 1.5px solid #e2e8f0;
-  margin-left: 0.2rem;
-}
-
-#TOC a.nav-link {
-  display: block;
-  padding: 0.2rem 0.45rem 0.2rem 0.65rem;
-  margin-left: -1.5px;
-  border-left: 2px solid transparent;
-  color: #52606d;
-  font-weight: 400;
-  overflow-wrap: break-word;
-  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
-}
-
-#TOC a.nav-link:hover {
-  color: #0f172a;
-  border-left-color: #94a3b8;
-}
-
-#TOC a.nav-link.active {
-  color: $accent;
-  font-weight: 700;
-  border-left-color: $accent;
-  background-color: rgba(15, 76, 129, 0.06);
-  border-radius: 0 5px 5px 0;
-}
-
-#TOC ul ul a.nav-link {
-  padding-left: 1.15rem;
-  font-size: 0.72rem;
-  color: #64748b;
+  ul ul a.nav-link {
+    padding-left: 0.65rem;
+    font-size: 0.74rem;
+  }
 }
 
 #TOC a.nav-link code {
@@ -258,13 +294,16 @@ body {
 }
 
 // ============================================================================
-// 2. Main Editorial Body Prose (Linux Libertine O at ideal x-height scale)
+// 2. Main Editorial Body Prose
 // ============================================================================
 
 main.content {
-  font-family: $font-family-serif;
+  font-family: $font-family-prose;
   font-size: 1.2rem;
   line-height: 1.55;
+  @include media-breakpoint-up(xxl) {
+    line-height: 1.5;
+  }
   color: $body-color;
 }
 
@@ -280,7 +319,7 @@ main.content section > p {
 main.content :not(pre) > code,
 .margin-aside :not(pre) > code {
   font-family: $font-family-monospace;
-  font-size: 0.78em;
+  font-size: calc(0.78em + var(--inline-adjustment, 0px));
   font-weight: 400;
   padding: 0 0.04em;
   border-radius: 0;
@@ -297,25 +336,55 @@ main.content a > code {
   color: inherit;
 }
 
+// Keep both characters of -> together without changing copied code.
+code > .code-arrow {
+  white-space: nowrap;
+  color: inherit;
+}
+
 // ============================================================================
 // 3. Title Block, Headings & Epigraph
 // ============================================================================
 
-#title-block-header {
-  margin-bottom: 2rem;
-  padding-bottom: 1.1rem;
-  border-bottom: 1px solid $border-subtle;
+// The margin is empty beside a chapter title. Use it without widening the prose.
+@include media-breakpoint-up(md) {
+  main.page-columns > #title-block-header:has(h1 .chapter-title) {
+    grid-column-end: page-end;
+  }
 }
 
-main.content :is(h1, h2, h3),
-.crafting-snippet-note {
+#title-block-header {
+  margin-bottom: 2.5rem;
+  padding-block: 1.6rem 1.5rem;
+  border-bottom: 1px solid $border-subtle;
+
+  @include media-breakpoint-down(md) {
+    padding-block: 0.75rem 1.15rem;
+    margin-bottom: 1.85rem;
+  }
+}
+
+main.content :is(h1, h2, h3) {
   text-wrap: balance;
+
+  .heading-number {
+    color: #637b90;
+    font-weight: 400;
+    margin-right: 0.12em;
+  }
+
+  .heading-unit {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    vertical-align: baseline;
+  }
 }
 
 #title-block-header .title {
   font-family: $font-family-sans-serif;
   font-weight: 700;
-  font-size: 2.45rem;
+  font-size: clamp(1.8rem, 8.6vw, 2.45rem);
   line-height: 1.18;
   letter-spacing: -0.015em;
   color: #0f172a;
@@ -328,7 +397,7 @@ main.content :is(h1, h2, h3),
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: $accent;
-  margin-top: 0.45rem;
+  margin-top: 0.7rem;
 }
 
 main.content h2 {
@@ -337,10 +406,11 @@ main.content h2 {
   font-size: 1.65rem;
   line-height: 1.28;
   color: #0f172a;
-  margin-top: 2.6rem;
-  margin-bottom: 0.95rem;
-  padding-bottom: 0.3rem;
-  border-bottom: 1px solid $border-subtle;
+  margin-top: 2.8rem;
+  margin-bottom: 0.85rem;
+  padding-bottom: 0;
+  border-bottom: 0;
+  letter-spacing: -0.012em;
 }
 
 main.content h3 {
@@ -378,34 +448,31 @@ main.content h3 {
   margin-bottom: 0;
 }
 
-// Pull quote inside Design Notes
-.pull-quote {
-  margin: 1.35rem 0;
-  padding: 0.85rem 1.25rem;
-  border-left: 3px solid $accent;
-  background-color: #f1f5f9;
-  border-radius: 0 6px 6px 0;
-}
-
-.pull-quote p {
-  margin-bottom: 0 !important;
-  font-style: italic;
-  color: #334155;
-}
-
 // ============================================================================
-// 4. Right-Margin Asides (Linux Biolinum O — Tufte / Crafting Interpreters)
+// 4. Margin Notes and Captions
 // ============================================================================
+
+$note-rule: 1px solid rgba($accent, 0.1);
+
+.column-margin,
+.margin-aside,
+div.aside,
+.inline-aside,
+.crafting-snippet-caption,
+.book-figure .figure-caption {
+  font-family: $font-family-prose;
+  font-size: 0.98rem;
+  line-height: 1.48;
+  color: $text-muted;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
 
 .column-margin,
 aside.margin-aside,
 div.aside {
-  font-family: $font-family-sans-serif;
-  font-size: 0.98rem;
-  line-height: 1.56;
-  color: $text-muted;
-  border-top: 1px solid $border-subtle;
-  padding-top: 0.5rem;
+  border-top: $note-rule;
+  padding-top: 0.4rem;
   margin-top: 0.2rem;
 }
 
@@ -415,16 +482,15 @@ div.aside p {
   margin-bottom: 0.5rem;
 }
 
-.column-margin strong,
-.margin-aside strong {
-  color: #1e293b;
+:is(.margin-aside, .inline-aside, div.aside) strong {
+  color: #334155;
 }
 
 @include media-breakpoint-down(md) {
   .column-margin,
   div.aside {
     border-top: none;
-    border-left: 3px solid $border-strong;
+    border-left: 2px solid rgba($accent, 0.18);
     background-color: $surface-sidebar;
     padding: 0.7rem 1rem;
     margin: 1rem 0;
@@ -433,58 +499,115 @@ div.aside p {
 }
 
 // ============================================================================
-// 5. Source-Synced Code Snippets (JetBrains Mono + Biolinum Location Bar)
+// 5. Source-Synced Code Snippets and Margin Captions
 // ============================================================================
 
 .crafting-snippet {
-  margin: 1.45rem 0 1.65rem 0;
-  border: 1px solid $border-subtle;
-  border-radius: 7px;
-  overflow: hidden;
-  background-color: $surface-code;
+  margin: 0.45rem 0 1.45rem;
 }
 
-.crafting-snippet-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.4rem 1rem;
-  padding: 0.48rem 0.95rem;
-  background-color: #eef2f6;
-  border-bottom: 1px solid $border-subtle;
-  font-family: $font-family-sans-serif;
-  font-size: 0.88rem;
+// Quarto positions this column and offsets it if an earlier aside runs long.
+.crafting-snippet > .column-margin {
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
 }
 
-.crafting-snippet-location {
-  font-family: $font-family-monospace;
+.crafting-snippet-caption {
+  position: relative;
+}
+
+main.content .crafting-snippet-caption > code {
+  display: block;
+  padding: 0;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: inherit;
+}
+
+main.content .crafting-snippet-caption > code:first-child {
+  color: #475569;
   font-weight: 500;
-  font-size: 0.84rem;
-  color: #1e293b;
-}
-
-.crafting-snippet-location::before {
-  content: "▸ ";
-  color: $accent;
 }
 
 .crafting-snippet-note {
-  color: $text-muted;
-  font-style: italic;
+  display: block;
+  margin-top: 0.45rem;
 }
 
-.crafting-snippet .code-copy-outer-scaffold,
+.crafting-snippet > .code-copy-outer-scaffold,
 .crafting-snippet div.sourceCode {
-  margin: 0 !important;
-  border: none !important;
-  border-radius: 0 !important;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 5px;
   background-color: $surface-code !important;
 }
 
+@include media-breakpoint-up(md) {
+  // Reserve space for a long aside next to a snippet's introductory paragraph.
+  // Otherwise Quarto may push the caption below a short code example.
+  .column-margin:has(+ p + .crafting-snippet) {
+    grid-row: span 2;
+    height: auto;
+    align-self: start;
+  }
+
+  .crafting-snippet > .column-margin,
+  .crafting-snippet > .code-copy-outer-scaffold {
+    grid-row: 1;
+    align-self: start;
+  }
+
+  .crafting-snippet > .column-margin {
+    padding-top: 1.05rem;
+  }
+
+  .crafting-snippet-caption > code + code {
+    margin-top: 0.18rem;
+  }
+
+  .crafting-snippet-caption::before {
+    content: "«";
+    position: absolute;
+    right: calc(100% + 0.55rem);
+    color: #94a3b8;
+    font: 1rem/1.05 $font-family-serif;
+  }
+}
+
+@include media-breakpoint-down(md) {
+  .crafting-snippet > .column-margin {
+    padding: 0.55rem 1rem 0.95rem;
+    border-radius: 5px 5px 0 0;
+    background-color: #eef2f6;
+  }
+
+  main.content .crafting-snippet-caption > code {
+    display: inline;
+  }
+
+  main.content .crafting-snippet-caption > code + code {
+    display: inline-block;
+    max-width: 100%;
+  }
+
+  .crafting-snippet-caption > code + code::before {
+    content: "· ";
+  }
+}
+
 main.content pre.sourceCode {
-  font-size: 0.88rem;
+  font-size: var(--block-type, 0.88rem);
   line-height: 1.5;
+  padding-block: 0.95rem;
+}
+
+// Let the block background show through Quarto's list and table code styles.
+main.content pre > code {
+  background-color: transparent;
 }
 
 .crafting-snippet pre.sourceCode {
@@ -498,14 +621,71 @@ main.content pre.sourceCode {
 div.sourceCode,
 pre:not(.sourceCode) {
   border-radius: 6px;
-  border: 1px solid $border-subtle;
+  border: 0;
   background-color: $surface-code;
+
+  // Quarto scrolls highlighted code on the wrapper and plain output on pre.
+  --scroll-thumb: #c9c3bb;
+  &:hover, &:focus-within {
+    --scroll-thumb: #958e86;
+  }
+
+  @supports selector(::-webkit-scrollbar) {
+    &::-webkit-scrollbar { height: 7px; }
+    &::-webkit-scrollbar-track { background: transparent; }
+    &::-webkit-scrollbar-thumb {
+      background: var(--scroll-thumb);
+      border-radius: 7px;
+    }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}
+
+// Straddle the top edge so the copy control stays clear of the first line.
+.code-copy-outer-scaffold > .code-copy-button {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  right: 0.55rem;
+  transform: translateY(-50%);
+  width: 1.85rem;
+  height: 1.45rem;
+  padding: 0;
+  line-height: 1;
+  border-radius: 0.4rem;
+  background: $surface-code;
+  box-shadow: 0 1px 4px rgba(66, 54, 42, 0.16);
+
+  > .bi::before {
+    display: block;
+    width: 0.82rem;
+    height: 0.82rem;
+    background-size: contain;
+  }
+}
+
+// Keep the action available to touch and keyboard users.
+@media (hover: hover) and (pointer: fine) {
+  .code-copy-outer-scaffold:not(:hover)
+    > .code-copy-button:not(:focus):not(.code-copy-button-checked) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .code-copy-outer-scaffold > .code-copy-button {
+    transition: opacity 120ms ease;
+  }
 }
 
 pre:not(.sourceCode) {
   padding: 0.9rem 1.05rem;
   font-family: $font-family-monospace;
-  font-size: 0.91rem;
+  font-size: var(--block-type, 0.91rem);
   line-height: 1.55;
   color: #1f2328;
 }
@@ -536,129 +716,202 @@ pre:not(.sourceCode) {
   margin-bottom: 0;
 }
 
+// Chapter endings share the prose column and type scale at every breakpoint.
 .challenges-box {
-  margin: 2.4rem 0;
-  padding: 1.25rem 1.5rem;
-  background-color: $surface-note;
-  border: 1px solid $border-subtle;
-  border-top: 2.5px solid $accent;
-  border-radius: 6px;
-}
-
-.challenges-box h2 {
-  margin-top: 0 !important;
-  border-bottom: none !important;
-  padding-bottom: 0 !important;
-  color: $accent;
-  font-size: 1.28rem;
-}
-
-.challenges-box ol {
-  margin-bottom: 0;
-  padding-left: 1.35rem;
-}
-
-.challenges-box li {
-  margin-bottom: 0.75rem;
-  line-height: 1.62;
-}
-
-.challenges-box li:last-child {
-  margin-bottom: 0;
+  background: #eef4f7;
+  --end-code-bg: #e4eef1;
 }
 
 .design-note {
-  margin: 2.6rem 0 1.5rem 0;
-  padding: 1.65rem 1.85rem;
-  background-color: $surface-note;
-  border: 1px solid $border-subtle;
-  border-top: 4px double $accent;
-  border-bottom: 4px double $accent;
-  border-radius: 4px;
+  background: #f6f8f2;
+  --end-code-bg: #eef1ea;
+  display: flow-root;
 }
 
-.design-note-kicker,
-.design-note p:has(.design-note-kicker) {
-  font-family: $font-family-sans-serif;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: $accent;
-  margin-bottom: 0.25rem;
+#quarto-content main.content :is(.challenges-box, .design-note) {
+  --end-space: 1.05em;
+  --end-inset: 1.2rem;
+  width: 100%;
+  min-width: 0;
+  margin: 0 0 1.2em;
+  padding: 0.75em var(--end-inset);
+  border-radius: 3px;
+  color: #444;
+  font-family: "Source Sans Pro", sans-serif;
+  font-size: inherit;
+  line-height: inherit;
+
+  h2, p:has(> .design-note-kicker) {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    text-wrap: wrap;
+  }
+
+  h2 {
+    margin-bottom: -0.5em;
+  }
+
+  // Run the existing note label into the heading without changing its anchor.
+  p:has(> .design-note-kicker) {
+    float: left;
+    margin-right: 0.3em;
+
+    &::after {
+      content: ":";
+    }
+  }
+
+  h3 {
+    margin: 71px 0 0;
+    padding-bottom: 1px;
+    font: italic 24px/24px "Crimson Text", Georgia, serif;
+    @include media-breakpoint-up(xl) {
+      font-size: wide-size(24px, 31px);
+      line-height: 1.15;
+    }
+    color: #222;
+  }
+
+  p, ul, ol {
+    margin: var(--end-space) 0;
+  }
+
+  ul { padding-left: 24px; }
+  ol { padding-left: 18px; }
+
+  li {
+    line-height: inherit;
+    margin: 0;
+  }
+
+  ol > li {
+    padding-left: 6px;
+    &::marker { font-weight: 600; }
+  }
+
+  // Pandoc's tight lists omit the paragraph wrappers around each exercise.
+  ol > li + li { margin-top: var(--end-space); }
+  :is(p, ol, ul):last-child { margin-bottom: 0; }
+  strong { font-weight: 600; }
+
+  a { color: #1481b8; }
+
+  :not(pre) > code {
+    font: 400 calc(0.78em + var(--inline-adjustment, 0px))/normal $font-family-monospace;
+    color: #717170;
+    background: var(--end-code-bg);
+    padding: 2px;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+
+  strong code {
+    font-weight: bold;
+    color: inherit;
+  }
+
+  .code-copy-outer-scaffold, div.sourceCode, pre {
+    border: none;
+    border-radius: 3px;
+    background: $surface-code;
+  }
+
+  pre, pre code {
+    font: 400 var(--block-type, 0.88rem)/1.5 $font-family-monospace;
+    color: #595959;
+  }
+
+  pre {
+    margin: 0;
+    padding: 0.85rem 12px;
+  }
+
+  .pull-quote p {
+    margin: 0 24px;
+    font-style: italic;
+  }
+
+  .inline-aside {
+    border-block: $note-rule;
+    padding: 0.4rem 0;
+    p { margin: 0; }
+
+    :not(pre) > code {
+      color: #465568;
+      background: none;
+      padding: 0 0.04em;
+    }
+  }
+
+  @include media-breakpoint-up(md) {
+    .inline-aside {
+      // Float into the margin so even a long note reserves space above navigation.
+      --aside-width: 13rem;
+      @include media-breakpoint-up(lg) {
+        --aside-width: var(--note-width, #{$grid-margin-width});
+      }
+      float: right;
+      width: var(--aside-width);
+      margin-right: calc(-1 * (var(--aside-width) + var(--end-inset) + #{$grid-column-gutter-width}));
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+  }
+
+  @media (max-width: 580px) {
+    padding: 12px;
+
+    p:has(> .design-note-kicker) {
+      float: none;
+      margin-right: 0;
+    }
+
+    h3 {
+      font-size: 20px;
+      margin-top: 64px;
+      padding-bottom: 0;
+    }
+  }
 }
 
-.design-note h2 {
-  margin-top: 0 !important;
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid $border-subtle;
-  font-size: 1.62rem;
-}
-
-.design-note h3 {
-  font-size: 1.24rem;
-  color: #1e293b;
-  margin-top: 1.5rem;
-}
-
-.inline-aside {
-  margin: 1.15rem 0;
-  padding: 0.8rem 1.1rem;
-  background-color: #eef2f6;
-  border-left: 3px solid $text-muted;
-  border-radius: 0 5px 5px 0;
-  font-family: $font-family-sans-serif;
-  font-size: 1rem;
-  line-height: 1.58;
-  color: #334155;
-}
-
-.inline-aside p {
-  margin-bottom: 0 !important;
-}
-
-// Bespoke vector figures
+// Quarto wraps the diagram and its caption in separate paragraphs.
 .book-figure {
-  margin: 1.75rem 0;
-  padding: 1rem 1rem 0.75rem 1rem;
-  background-color: #ffffff;
-  border: 1px solid $border-subtle;
-  border-radius: 8px;
-  text-align: center;
-}
+  margin: 1rem 0 1.6rem;
 
-.book-figure img,
-.book-figure svg {
-  width: min(100%, 820px);
-  max-width: 100%;
-  height: auto;
-  display: block;
-  margin: 0 auto;
-}
+  > p { margin: 0; }
 
-.book-figure .figure-caption {
-  font-family: $font-family-sans-serif;
-  font-size: 0.94rem;
-  color: $text-muted;
-  margin-top: 0.75rem;
-  margin-bottom: 0;
-  text-align: left;
+  img, svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .figure-caption {
+    display: block;
+    margin-top: 0.65rem;
+    text-align: left;
+  }
 }
 
 // ============================================================================
 // 7. Lists, Tables & Rules
 // ============================================================================
 
-main.content ul,
-main.content ol {
-  margin-top: 0.35rem;
-  margin-bottom: 1.1rem;
+main.content :is(ul, ol):not(.breadcrumb) {
+  margin-top: 0.1rem;
+  margin-bottom: 1rem;
   padding-left: 1.55rem;
 }
 
-main.content li {
-  margin-bottom: 0.42rem;
-  line-height: 1.55;
+main.content li:not(.breadcrumb-item) {
+  margin-bottom: 0.24rem;
+  line-height: inherit;
 }
 
 main.content table {

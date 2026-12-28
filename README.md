@@ -39,7 +39,7 @@ ebpf_learning/
 │   └── ch10/                          # Ch 10: Helper ABI, R6 survival & NULL refinement (helpers_and_null_refinement.c)
 ├── filters/
 │   └── snippet.lua                    # Build-time source-synced C snippet extractor
-└── theme/                             # Bundled Libertine / Biolinum / JetBrains Mono & SCSS
+└── theme/                             # Bundled Libertine / Biolinum / Source Code Pro & SCSS
 ```
 
 ## Building & Running

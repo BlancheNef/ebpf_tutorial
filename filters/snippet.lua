@@ -1,6 +1,6 @@
 -- filters/snippet.lua
 -- This Quarto/Pandoc filter extracts marked regions from source files and
--- adds a Crafting Interpreters-style header showing each snippet's location.
+-- puts each snippet's source location and description in the book margin.
 --
 -- Example:
 -- ```{.c snippet="code/ch01/knock_bpf.c" region="raw-bytecode"
@@ -14,11 +14,19 @@
 --   //< snippet: raw-bytecode
 -- Omit region to include the entire file without the markers.
 
-local function escape_html(s)
-  return (s:gsub("&", "&amp;")
-           :gsub("<", "&lt;")
-           :gsub(">", "&gt;")
-           :gsub('"', "&quot;"))
+local function snippet_caption(location, note)
+  -- Use ordinary Code nodes so the inline filter can wrap long paths.
+  local file, symbol = location:match("^(.-) · (.+)$")
+  local lines = { pandoc.Code(file or location) }
+  if symbol then
+    table.insert(lines, pandoc.Space())
+    table.insert(lines, pandoc.Code(symbol))
+  end
+  if note and note ~= "" then
+    table.insert(lines, pandoc.Space())
+    table.insert(lines, pandoc.Span(pandoc.Str(note), pandoc.Attr("", { "crafting-snippet-note" })))
+  end
+  return pandoc.Div(pandoc.Plain(lines), pandoc.Attr("", { "column-margin", "crafting-snippet-caption" }))
 end
 
 local function is_marker_line(line)
@@ -156,18 +164,8 @@ function CodeBlock(cb)
   local new_cb = pandoc.CodeBlock(code_text, pandoc.Attr(cb.identifier, cb.classes, new_attrs))
 
   if FORMAT:match("html") then
-    local header_html = '<div class="crafting-snippet-header">'
-      .. '<span class="crafting-snippet-location">' .. escape_html(location) .. '</span>'
-    if note and note ~= "" then
-      header_html = header_html .. '<span class="crafting-snippet-note">' .. escape_html(note) .. '</span>'
-    end
-    header_html = header_html .. '</div>'
-
     return pandoc.Div(
-      {
-        pandoc.RawBlock("html", header_html),
-        new_cb,
-      },
+      { snippet_caption(location, note), new_cb },
       pandoc.Attr("", { "crafting-snippet" })
     )
   end

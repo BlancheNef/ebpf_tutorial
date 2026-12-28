@@ -25,6 +25,15 @@ def _load_font_b64() -> str:
     return base64.b64encode(FONT_PATH.read_bytes()).decode("ascii")
 
 
+def mono_font_face(weight: int) -> str:
+    """Standalone SVG images cannot inherit the book's web fonts."""
+    fonts = pathlib.Path(__file__).resolve().parents[1] / "theme" / "fonts"
+    data = (fonts / f"source-code-pro-latin-{weight}-normal.woff2").read_bytes()
+    encoded = base64.b64encode(data).decode("ascii")
+    return (f'@font-face {{ font-family: "Source Code Pro"; font-weight: {weight}; '
+            f'src: url("data:font/woff2;base64,{encoded}") format("woff2"); }}')
+
+
 class Sketch:
     def __init__(self, width: int, height: int, aria_label: str, seed: int = 42):
         self.width = width
@@ -33,6 +42,7 @@ class Sketch:
         self.rng = random.Random(seed)
         self.defs: list[str] = []
         self.elements: list[str] = []
+        self.mono_weights: set[int] = set()
         self._clip_id = 0
 
     def _j(self, amp: float = 0.5) -> float:
@@ -121,8 +131,10 @@ class Sketch:
     def text(self, x: float, y: float, content: str, size: float = 17.5,
              anchor: str = "start", mono: bool = False, bold: bool = False,
              color: str = INK, letter_spacing: float = 0.02) -> None:
-        fam = "'JetBrains Mono', monospace" if mono else "'Patrick Hand', sans-serif"
-        weight = "700" if bold else "400"
+        fam = "'Source Code Pro', monospace" if mono else "'Patrick Hand', sans-serif"
+        weight = 700 if bold else 400
+        if mono:
+            self.mono_weights.add(weight)
         self.elements.append(
             f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{anchor}" '
             f'style="font-family:{fam};font-size:{size:.1f}px;font-weight:{weight};'
@@ -301,6 +313,7 @@ class Sketch:
 
     def save(self, path: str | pathlib.Path) -> None:
         font_b64 = _load_font_b64()
+        mono_faces = "".join("\n      " + mono_font_face(w) for w in sorted(self.mono_weights))
         defs_str = "\n    ".join(self.defs)
         body_str = "\n  ".join(self.elements)
         svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.width} {self.height}" width="{self.width}" height="{self.height}" role="img" aria-label="{escape(self.aria_label)}">
@@ -311,7 +324,7 @@ class Sketch:
         src: url("data:font/woff2;base64,{font_b64}") format("woff2");
         font-weight: 400;
         font-style: normal;
-      }}
+      }}{mono_faces}
     </style>
     {defs_str}
   </defs>

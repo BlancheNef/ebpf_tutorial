@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>Crafting eBPF</title>
+  <rect width="32" height="32" rx="7" fill="#28313e"/>
+  <path fill="#92cee6" fill-rule="evenodd" d="
+    M 3 14 H 6.2
+    C 7.1 8.7 11.2 5 16.8 5
+    C 23.3 5 27 9.8 27 16 V 18 H 11.3
+    C 12 20.9 14.2 22.4 17.2 22.4
+    C 19.4 22.4 21.1 21.6 22.7 20 L 26 23.1
+    C 23.7 25.7 20.8 27 17 27
+    C 11.3 27 7.1 23.6 6.2 18 H 3 Z
+    M 11.3 14 H 21.8
+    C 21.3 11.1 19.5 9.4 16.7 9.4
+    C 14 9.4 12 11.1 11.3 14 Z"/>
+</svg>

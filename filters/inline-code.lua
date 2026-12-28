@@ -35,7 +35,9 @@ function Code(code)
   -- Leave attributed code (including syntax highlighting) to Pandoc.
   if not FORMAT:match("html") or code.attr ~= plain then return end
   local html = code.text:gsub("%S+", wrap_token)
-  if html:find("<wbr>", 1, true) then
-    return pandoc.RawInline("html", "<code>" .. html .. "</code>")
+  -- Browsers can break after a hyphen even in short tokens without <wbr>.
+  local protected, arrows = html:gsub("%-&gt;", '<span class="code-arrow">-&gt;</span>')
+  if arrows > 0 or html:find("<wbr>", 1, true) then
+    return pandoc.RawInline("html", "<code>" .. protected .. "</code>")
   end
 end

@@ -2,13 +2,21 @@ project:
   type: book
   output-dir: _book
   resources:
+    - theme/favicon.svg
     - theme/fonts/*
     - book/assets/*
 
 book:
   title: "Crafting eBPF"
+  favicon: theme/favicon.svg
   subtitle: "From Raw Bytecode to Linux Kernel Internals and Research Frontiers"
   author: "Gemini 4 Carbon"
+  sidebar:
+    title: "Crafting <span>eBPF</span>"
+    collapse-level: 1
+  search:
+    location: sidebar
+    type: overlay
   chapters:
     - index.qmd
     - part: "I. Welcome"
@@ -34,6 +42,7 @@ reviewer: "GPT 6.3 Astra"
 
 filters:
   - filters/snippet.lua
+  - filters/headings.lua
   - filters/inline-code.lua
 
 format:
@@ -43,14 +52,14 @@ format:
       - cosmo
       - theme/crafting.scss
     css:
-      - theme/fonts.css
+      - theme/book-fonts.css
     toc: true
     toc-depth: 3
     toc-location: left
     number-sections: false
     code-copy: true
     code-overflow: scroll
-    highlight-style: github
+    highlight-style: theme/crafting.theme
     html-math-method: katex
     reference-location: margin
     citation-location: margin

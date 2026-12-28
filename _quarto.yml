@@ -8,9 +8,7 @@ project:
 book:
   title: "Crafting eBPF"
   subtitle: "From Raw Bytecode to Linux Kernel Internals and Research Frontiers"
-  author:
-    - "Gemini 4 Carbon"
-    - "GPT 6.3 Astra (Reviewer)"
+  author: "Gemini 4 Carbon"
   date: "2026 12 10"
   chapters:
     - index.qmd
@@ -33,8 +31,7 @@ book:
       chapters:
         - book/appendix/a1-isa-quick-reference.qmd
 
-language:
-  title-block-author-plural: "Author & Reviewer"
+reviewer: "GPT 6.3 Astra"
 
 filters:
   - filters/snippet.lua

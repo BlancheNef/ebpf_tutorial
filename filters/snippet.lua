@@ -1,18 +1,18 @@
 -- filters/snippet.lua
--- Quarto/Pandoc Lua 过滤器：从真实源码文件自动抽取带锚点的代码片段，
--- 并渲染为仿《Crafting Interpreters》风格、带文件位置标注栏的代码块。
+-- This Quarto/Pandoc filter extracts marked regions from source files and
+-- adds a Crafting Interpreters-style header showing each snippet's location.
 --
--- 用法示例：
+-- Example:
 -- ```{.c snippet="code/ch01/knock_bpf.c" region="raw-bytecode"
 --        location="code/ch01/knock_bpf.c · main()"
---        note="手工构造 2 条 64 位 eBPF 指令"}
+--        note="Build two 64-bit eBPF instructions by hand"}
 -- ```
 --
--- 源码锚点格式（自动剥离，不出现在渲染输出中）：
+-- Source markers are omitted from the rendered output:
 --   //> snippet: raw-bytecode
---   ... 代码内容 ...
+--   ... source code ...
 --   //< snippet: raw-bytecode
--- 若省略 region，则抽取整个文件（同样自动剥离所有 //> snippet: 与 //< snippet: 标记行）。
+-- Omit region to include the entire file without the markers.
 
 local function escape_html(s)
   return (s:gsub("&", "&amp;")
@@ -73,7 +73,7 @@ local function trim_blank_edges(lines)
 end
 
 local function resolve_path(relpath)
-  -- Quarto 渲染子目录文件时工作目录可能位于子目录或项目根目录，依次探测
+  -- Quarto may render from the project root or a chapter's subdirectory.
   local candidates = {
     relpath,
     "../" .. relpath,
@@ -97,7 +97,7 @@ end
 
 local function extract_snippet(content, region, do_dedent)
   local lines = {}
-  -- 统一换行符
+  -- Normalize Windows line endings before matching markers.
   content = content:gsub("\r\n", "\n")
   local in_region = (region == nil or region == "")
   local found = in_region
@@ -146,7 +146,7 @@ function CodeBlock(cb)
   local content = resolve_path(snippet_path)
   local code_text = extract_snippet(content, region, do_dedent)
 
-  -- 构造新的代码块，清除自定义属性以免污染 HTML 属性
+  -- Remove filter-specific attributes before rendering the code block.
   local new_attrs = {}
   for k, v in pairs(cb.attributes) do
     if k ~= "snippet" and k ~= "region" and k ~= "location" and k ~= "note" and k ~= "dedent" then

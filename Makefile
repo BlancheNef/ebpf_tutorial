@@ -26,11 +26,11 @@ preview:
 	"$(QUARTO)" preview --host 0.0.0.0 --port $(PORT) --no-browser
 
 serve:
-	@if [ ! -f _book/index.html ]; then "$(QUARTO)" render; fi
-	@echo "Serving _book/ at http://localhost:$(PORT)/ (notes saved to notes/annotations.json)"
+	@if [ ! -f _book/index.html ] || [ _quarto.yml -nt _book/index.html ]; then "$(QUARTO)" render; fi
+	@echo "Serving _book/ at http://localhost:$(PORT)/"
 	@WSL_IP=$$(hostname -I 2>/dev/null | awk '{print $$1}'); \
 	if [ -n "$$WSL_IP" ]; then echo "WSL IP URL       : http://$$WSL_IP:$(PORT)/"; fi
-	python3 scripts/serve_book.py --port $(PORT) --book-dir _book --notes-file notes/annotations.json
+	python3 -m http.server $(PORT) --bind 0.0.0.0 --directory _book
 
 open:
 	@if command -v cmd.exe >/dev/null 2>&1; then \

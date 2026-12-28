@@ -77,14 +77,16 @@ In early Unix systems from the 1970s, permissions were all-or-nothing: either yo
 
 Giving full `root` access to every monitoring agent or network service is dangerous—if that service has a bug, an attacker owns the whole server. So modern Linux splits `root`’s powers into about 41 separate permission bits called **capabilities** (defined in `<linux/capability.h>`). Every running process carries a 64-bit integer mask named **`CapEff`** (*effective capabilities*), where each bit `1` grants one specific power.
 
-Until Linux 5.8 (released in 2020), loading most eBPF programs required **`CAP_SYS_ADMIN` (bit 21)**—a broad admin capability almost as powerful as full `root`. Linux 5.8 introduced a cleaner, smaller set of keys specifically for eBPF:
+Until Linux 5.8 (released in 2020), loading most eBPF programs required **`CAP_SYS_ADMIN` (bit 21)**—a broad admin capability almost as powerful as full `root`. Linux 5.8 split eBPF permissions into smaller capability bits, checked according to **which operation** you call and **which program type** you load (`kernel/bpf/syscall.c`):
 
-| Capability Bit | Bit Number | What Power It Grants |
+| Capability Bit | Bit Number | When `kernel/bpf/syscall.c` Requires It |
 | :--- | :--- | :--- |
-| **`CAP_BPF`** | `39` | Base key: create Maps and load basic verified eBPF programs |
-| **`CAP_PERFMON`** | `38` | Tracing key (paired with `CAP_BPF`): attach probes and read kernel memory |
-| **`CAP_NET_ADMIN`** | `12` | Networking key (paired with `CAP_BPF`): attach XDP, TC, and packet filters |
-| **`CAP_SYS_ADMIN`** | `21` | Broad legacy admin key (still accepted for backward compatibility) |
+| **`CAP_BPF`** | `39` | Base load/map key: create Maps and load basic programs (such as `SOCKET_FILTER` when `unprivileged_bpf_disabled` is non-zero) |
+| **`CAP_PERFMON`** | `38` | Tracing load & attach key (paired with `CAP_BPF`): required already at `BPF_PROG_LOAD` time for `KPROBE`, `TRACEPOINT`, and `PERF_EVENT` programs, and enables privileged pointer/stack diagnostics |
+| **`CAP_NET_ADMIN`** | `12` | Networking load, test & attach key (paired with `CAP_BPF`): required already at `BPF_PROG_LOAD` time for `XDP` and `SCHED_CLS` programs (`is_net_admin_prog_type()`), as well as attaching packet hooks |
+| **`CAP_SYS_ADMIN`** | `21` | Legacy admin fallback (still accepted where `CAP_BPF`, `CAP_PERFMON`, or `CAP_NET_ADMIN` is checked) |
+
+Notice an important experimental detail: when we run a test binary under `sudo`, our process receives the full `root` capability set (`CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`, and `CAP_SYS_ADMIN` all equal `1`). That confirms the privileged code path works, though testing the *minimal* capability set for a specific `prog_type` requires dropping extra bits (for example with `capsh`).
 
 You can read your own process’s live 64-bit `CapEff` mask straight out of `/proc/self/status` in fifteen lines of plain C:
 
@@ -116,17 +118,17 @@ This single rule explains one of the biggest surprises newcomers hit when writin
 ::: {.book-figure}
 ![](../assets/ch06-fd-pin-refcnt.svg)
 
-[Figure 6.2 — Reference-counted lifetime of `struct bpf_prog` in Ring 0 RAM: open file descriptors, `/sys/fs/bpf` pins, and active `bpf_link` attachments each hold `+1` on `refcnt`; the kernel frees the object the instant `refcnt` drops to `0`.]{.figure-caption}
+[Figure 6.2 — Reference-counted lifetime of `struct bpf_prog` in Ring 0 RAM: each open `struct file` (`anon_inode:bpf-prog`), `/sys/fs/bpf` pin, and active `bpf_link` attachment holds `+1` on `refcnt`; once `refcnt` drops to `0`, the kernel schedules deferred RCU teardown.]{.figure-caption}
 :::
 
-Trace `refcnt` step by step:
+Trace `refcnt` step by step—keeping the distinction between a process FD number and the kernel’s open file description (`struct file`) clear:
 
-1. Right when `BPF_PROG_LOAD` creates your `struct bpf_prog` and hands back `prog_fd = 3`, **`refcnt` is `1`** (held by open file descriptor `3` in your process).
-2. If you attach that program to a live network socket or create an active hook (`bpf_link`), that hook grabs a second reference—bumping **`refcnt` to `2`**.
-3. Whenever you call `close(3)`—**or whenever your C program returns from `main()`**, causing Linux to automatically close all of your process’s open file descriptors!—the kernel subtracts `1` from `refcnt`.
-4. **The instant `refcnt` drops to `0`, the kernel frees `struct bpf_prog` and erases its JIT machine code from RAM!**
+1. Right when `BPF_PROG_LOAD` creates your `struct bpf_prog`, it wraps the program in a kernel `struct file` (`anon_inode:bpf-prog`) and installs `prog_fd = 3` in your process’s FD table. At that moment, **`refcnt` is `1`** (held by that open `struct file`).
+2. If you attach that program to a live network socket or create an active hook (`bpf_link`), that hook grabs an independent reference—bumping **`refcnt` to `2`**. *(By contrast, duplicating `prog_fd` with `dup()` or `fork()` creates a second FD pointing to the **same** `struct file`; `struct bpf_prog`’s `refcnt` only drops when the last FD sharing that `struct file` closes.)*
+3. Whenever the last FD for that `struct file` closes—either via `close(3)` or automatically when your C program exits `main()`—the kernel’s file-release callback calls `bpf_prog_put()`, subtracting `1` from `refcnt`.
+4. **When `refcnt` reaches `0`, the object becomes eligible for reclamation**: inside `__bpf_prog_put()`, the kernel schedules **deferred RCU and workqueue cleanup** (`bpf_prog_put_deferred()` → `call_rcu()`) so any CPU finishing an active run exits safely before `struct bpf_prog` and its JIT code are freed.
 
-Think about what happens if your program loads an eBPF object, does *not* attach or save it anywhere else, and exits `main()`: `prog_fd` closes automatically, `refcnt` drops from `1` to `0`, and your program vanishes!
+Think about what happens if your program loads an eBPF object, does *not* attach or pin it anywhere else, and exits `main()`: its open `struct file` closes automatically, `refcnt` drops from `1` to `0`, and the kernel reclaims your program!
 
 ---
 
@@ -146,7 +148,7 @@ Linux includes a tiny, RAM-only virtual filesystem called **`bpffs`** (implement
 1. While holding `prog_fd = 3` (`refcnt = 1`), your loader calls `sys_bpf(BPF_OBJ_PIN, ...)` with a path inside `bpffs`, such as `"/sys/fs/bpf/my_prog"`.
 2. `bpffs` creates a visible directory entry at `/sys/fs/bpf/my_prog` pointing straight to your in-kernel `struct bpf_prog`, adding `+1` to `refcnt` (**`refcnt` is now `2`**).
 3. Now your loader calls `close(3)` and exits! `refcnt` drops from `2` to **`1`**—because the pinned file in `/sys/fs/bpf/my_prog` is still holding onto it, **your eBPF program stays alive in Ring 0**!
-4. Later, any authorized process can call `sys_bpf(BPF_OBJ_GET, ...)` on `"/sys/fs/bpf/my_prog"` to obtain a brand-new file descriptor pointing to that exact same kernel object. When you finally want to destroy it, removing the pin with `unlink("/sys/fs/bpf/my_prog")` (or `rm /sys/fs/bpf/my_prog`) drops the last reference so `refcnt` hits `0`.
+4. Later, any authorized process can call `sys_bpf(BPF_OBJ_GET, ...)` on `"/sys/fs/bpf/my_prog"` to open a new `struct file` (and new FD) pointing to that exact same kernel object (`refcnt` increments while that new file stays open). When you want to remove the persistent handle, `unlink("/sys/fs/bpf/my_prog")` drops the pin’s `+1` reference—and once all open FDs and hooks are also closed, `refcnt` reaches `0`.
 
 ---
 
@@ -157,13 +159,13 @@ Before we run our experiment, notice that calling `syscall(__NR_bpf, ...)` and l
 ```{.c snippet="code/include/raw_bpf.h" region="raw-bpf-load" location="code/include/raw_bpf.h" note="Shared zero-dependency helpers for raw sys_bpf() and BPF_PROG_LOAD"}
 ```
 
-Now let’s put all four pieces of this chapter together in `code/ch06/explore_sys_bpf.c`. In `demo_fd_info_and_pinning()`, once `raw_bpf_prog_load()` returns `prog_fd`, we do three things:
+Now let’s put all four pieces of this chapter together in `code/ch06/explore_sys_bpf.c`. In `demo_fd_info_and_pinning()`, once `raw_bpf_prog_load()` returns `prog_fd`, we do three things—following safe kernel-object hygiene throughout:
 
 1. Call `readlink("/proc/self/fd/<prog_fd>", ...)` to see `anon_inode:bpf-prog` live;
-2. Call `sys_bpf(BPF_OBJ_GET_INFO_BY_FD, ...)` to ask the kernel for our program’s system-wide `id`, `name`, post-Verifier `xlated_prog_len` (16 bytes), and native `jited_prog_len` (how many bytes of real x86-64 CPU machine code the JIT emitted!);
-3. Check whether `/sys/fs/bpf` is mounted as `bpffs` (`0xcafe4a11`). If mounted, we pin our program, **close the original `prog_fd` completely**, and reopen it from `/sys/fs/bpf/ch06_probe_pin` via `BPF_OBJ_GET`!
+2. Call `sys_bpf(BPF_OBJ_GET_INFO_BY_FD, ...)` to record our program’s system-wide kernel **`orig_info.id`**, `name`, post-Verifier `xlated_prog_len` (16 bytes), and native `jited_prog_len`;
+3. If `/sys/fs/bpf` is mounted as `bpffs` (`0xcafe4a11`), we pin our program to a **PID-unique path** (`/sys/fs/bpf/ch06_probe_<pid>`—never pre-deleting an existing path that might belong to another running process!), **close the original `prog_fd`**, reopen a fresh FD from `bpffs` via `BPF_OBJ_GET`, query `BPF_OBJ_GET_INFO_BY_FD` a second time to **verify `reopened_info.id == orig_info.id`**, and clean up only the pin we created! *(Why compare kernel `id` values instead of FD integers? Because Linux always reuses the lowest closed FD number, getting `fd = 3` back after `close(3)` would happen even for an unrelated file—matching `info.id` proves it is the exact same `struct bpf_prog`!)*
 
-```{.c snippet="code/ch06/explore_sys_bpf.c" region="inspect-fd-and-pin" location="code/ch06/explore_sys_bpf.c · demo_fd_info_and_pinning()" note="Inspect anon_inode:bpf-prog, query bpf_prog_info, and test BPF_OBJ_PIN / BPF_OBJ_GET"}
+```{.c snippet="code/ch06/explore_sys_bpf.c" region="inspect-fd-and-pin" location="code/ch06/explore_sys_bpf.c · demo_fd_info_and_pinning()" note="Inspect anon_inode:bpf-prog, pin to a safe PID-unique bpffs path, and verify kernel prog ID across close/reopen"}
 ```
 
 First run `make -C code/ch06 run` as an ordinary user:
@@ -178,15 +180,15 @@ First run `make -C code/ch06 run` as an ordinary user:
     CAP_SYS_ADMIN (bit 21) = 0
 
 [2] Testing union bpf_attr Version Compatibility (extra +32 bytes):
-    Case A (zeroed tail)   : passed tail check -> stopped later at EPERM (capability gate) (errno=1)
-    Case B (non-zero tail) : rejected immediately with E2BIG (errno=7: Argument list too long)
+    Case A (zeroed tail)   : PASS — passed tail check, stopped later at EPERM
+    Case B (non-zero tail) : PASS — rejected immediately with E2BIG (errno=7)
 
-[3] Live FD & Pinning Demo skipped (needs CAP_BPF; run with `sudo`).
+[3] Live FD & Pinning Demo: SKIP (needs CAP_BPF; run with `sudo`).
 ```
 
-Look how clean `[2]` is: even without `sudo`, our zero-padded future struct passed right through the tail-zero check (`bpf_check_uarg_tail_zero()`) and only stopped at the capability check (`EPERM`), whereas putting a single `0x01` byte in the unknown tail triggered `E2BIG` immediately!
+Look how clean `[2]` is: even without `sudo`, our zero-padded future struct passed right through the tail-zero check (`bpf_check_uarg_tail_zero()`) and only stopped at the capability check (`EPERM`), whereas putting a single `0x01` byte in the unknown tail triggered `E2BIG` immediately (any unexpected outcome makes `explore_sys_bpf` exit non-zero)!
 
-When you run `sudo ./code/ch06/explore_sys_bpf` (and after `sudo mount -t bpf bpf /sys/fs/bpf` if your system hasn’t mounted `bpffs` yet), all entry checks open up: `[1]` shows `CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`, and `CAP_SYS_ADMIN` all set to `1`; `[3]` reveals `fd = 3 -> anon_inode:bpf-prog` alongside the exact x86-64 JIT code size; and `[4]` proves the program survives `close(prog_fd)` via its `/sys/fs/bpf` pin!
+When you run `sudo ./code/ch06/explore_sys_bpf` (with `/sys/fs/bpf` mounted as `bpffs`), `[3]` prints `fd = 3 -> anon_inode:bpf-prog` (`xlated = 16 bytes`, `JIT = 27 bytes` on x86-64), and `[4]` confirms that reopening `/sys/fs/bpf/ch06_probe_<pid>` after `close(prog_fd)` returns the **exact same kernel program ID**!
 
 ::: {.kernel-mirror}
 [Kernel Mirror · `kernel/bpf/syscall.c` & `kernel/bpf/inode.c`]{.kernel-mirror-title}
@@ -203,9 +205,9 @@ Here are the exact functions inside Linux 6.x that ran our experiment:
 ::: {.challenges-box}
 ## Challenges
 
-1. **Trigger `CHECK_ATTR` inside `sizeof(union bpf_attr)`**: In `demo_uarg_tail_zero()`, instead of adding 32 extra bytes *past* `union bpf_attr`, pass normal `sizeof(union bpf_attr)`—but write `0xff` into the last byte of `union bpf_attr` (`((uint8_t *)&attr)[sizeof(attr) - 1] = 0xff;`). Run `make -C code/ch06 run` (and again with `sudo`). Does the kernel return `E2BIG` or **`EINVAL`**? Check `CHECK_ATTR(BPF_PROG_LOAD)` in `kernel/bpf/syscall.c` to see why!
-2. **Test `CAP_BPF` and inspect native JIT size**: If you have `sudo`, run `sudo ./code/ch06/explore_sys_bpf`, note the x86-64 `jited_prog_len` printed in `[3]`, and explain why a 16-byte eBPF program turns into slightly more than 16 bytes of x86-64 machine code! *(Hint: every C-callable x86-64 function needs a small entry setup—called a “prologue”—and an exit `ret` instruction.)*
-3. **Mount `bpffs` and watch a pin in the shell**: If `/sys/fs/bpf` is not mounted yet on your machine, run `sudo mount -t bpf bpf /sys/fs/bpf`. Temporarily comment out the final `unlink(pin_path);` line in `explore_sys_bpf.c`, recompile, and run `sudo ./code/ch06/explore_sys_bpf`. After the C program exits, run `ls -l /sys/fs/bpf/`—is `ch06_probe_pin` still sitting there keeping your eBPF program alive in Ring 0? (Remember to `sudo rm /sys/fs/bpf/ch06_probe_pin` when finished!)
+1. **Trigger `CHECK_ATTR` inside `sizeof(union bpf_attr)`**: Inside `kernel/bpf/syscall.c`, each command checks that bytes *after* its own `CMD##_LAST_FIELD` up to `sizeof(union bpf_attr)` are all zero (`CHECK_ATTR(CMD)`). On Linux 6.18 (`sizeof(union bpf_attr) == 168`), `BPF_PROG_LOAD` uses fields all the way to byte `167` (`keyring_id`), whereas **`BPF_MAP_LOOKUP_ELEM`** only uses the first `32` bytes (`BPF_MAP_LOOKUP_ELEM_LAST_FIELD = flags`). Write a 10-line test calling `raw_sys_bpf(BPF_MAP_LOOKUP_ELEM, &attr, sizeof(attr))` with `attr.map_fd = (uint32_t)-1`: first with bytes `32..167` zeroed (expect `EBADF` on the invalid FD), and then after setting `((uint8_t *)&attr)[sizeof(attr) - 1] = 0xff`. Confirm that even without `sudo`, `CHECK_ATTR(BPF_MAP_LOOKUP_ELEM)` intercepts the second call first and returns **`EINVAL`** (not `E2BIG`)!
+2. **Test `CAP_BPF` and inspect native JIT size**: Run `sudo ./code/ch06/explore_sys_bpf`, note the x86-64 `jited_prog_len` printed in `[3]` (`27` bytes on Linux 6.18 x86-64), and explain why a 16-byte eBPF program turns into slightly more than 16 bytes of x86-64 machine code! *(Hint: every C-callable x86-64 function needs a small entry setup—called a “prologue”—and an exit `ret` instruction.)*
+3. **Mount `bpffs` and inspect a live pin in the shell**: If `/sys/fs/bpf` is not mounted yet on your machine, run `sudo mount -t bpf bpf /sys/fs/bpf`. In a scratch copy of `explore_sys_bpf.c`, skip the final `unlink(pin_path)` line, recompile, and run under `sudo`. After the C process exits, run `sudo ls -l /sys/fs/bpf/`—confirm your `ch06_probe_<pid>` pin is still holding `struct bpf_prog` alive in Ring 0, then remove that specific file with `sudo rm /sys/fs/bpf/ch06_probe_<pid>`.
 :::
 
 ::: {.design-note}

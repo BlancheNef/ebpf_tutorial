@@ -20,35 +20,35 @@ def draw_log_line_anatomy() -> None:
     )
 
     # Top callout labels (each in its own clean horizontal zone!)
-    s.text(46, 26, "SLOT & HEX OP", size=15.5, letter_spacing=0.04)
+    s.text(44, 26, "SLOT & HEX OP", size=15.5, letter_spacing=0.04)
     s.rounded_path([(74, 32), (74, 58)], arrow=True)
 
-    s.text(392, 26, "ONLY MODIFIED REGS & STACK SLOTS!", size=15.5, letter_spacing=0.04)
-    s.rounded_path([(488, 32), (488, 58)], arrow=True)
+    s.text(364, 26, "REGS & STACK SLOTS TOUCHED ('SCRATCHED')", size=15.0, letter_spacing=0.03)
+    s.rounded_path([(496, 32), (496, 58)], arrow=True)
 
     y0, h0 = 62, 42
     # Left of ';': [ 3: | (61) | r2 = *(u32 *)(r10 -4) ]
-    s.box(24, y0, 276, h0)
-    s.divider_v(62, y0, h0, gap=2.5)
-    s.divider_v(110, y0, h0, gap=2.5)
-    s.text(43, y0 + 27, "3:", size=17.5, anchor="middle")
-    s.text(86, y0 + 27, "(61)", size=17.0, anchor="middle")
-    s.text(205, y0 + 27, "r2 = *(u32 *)(r10 -4)", size=16.5, anchor="middle")
+    s.box(22, y0, 272, h0)
+    s.divider_v(58, y0, h0, gap=2.5)
+    s.divider_v(104, y0, h0, gap=2.5)
+    s.text(40, y0 + 27, "3:", size=17.5, anchor="middle")
+    s.text(81, y0 + 27, "(61)", size=17.0, anchor="middle")
+    s.text(199, y0 + 27, "r2 = *(u32 *)(r10 -4)", size=16.0, anchor="middle")
 
     # Prominent semicolon divider
-    s.text(317, y0 + 28, ";", size=24.0, anchor="middle", bold=True)
+    s.text(310, y0 + 28, ";", size=24.0, anchor="middle", bold=True)
 
-    # Right of ';': [ R2 = scalar(umax=0xffffffff) | fp-8 = mmmm???? ]
-    s.box(334, y0, 322, h0)
-    s.divider_v(524, y0, h0, gap=2.5)
-    s.text(429, y0 + 27, "R2 = scalar(umax=2^32-1)", size=16.0, anchor="middle")
-    s.text(590, y0 + 27, "fp-8 = mmmm????", size=16.0, anchor="middle")
+    # Right of ';': [ R2 = scalar(...) | R10=fp0 · fp-8=mmmm???? ]
+    s.box(326, y0, 336, h0)
+    s.divider_v(484, y0, h0, gap=2.5)
+    s.text(405, y0 + 27, "R2 = scalar(32-bit)", size=15.5, anchor="middle")
+    s.text(573, y0 + 27, "R10=fp0 · fp-8=mmmm????", size=15.0, anchor="middle")
 
     # Bottom curly braces
-    s.curly_brace_h(24, 300, y0 + h0 + 8, "LEFT: DISASSEMBLED INSTRUCTION", size=14.5)
-    s.curly_brace_h(334, 656, y0 + h0 + 8, "RIGHT: NEW VERIFIER STATE", size=14.5)
+    s.curly_brace_h(22, 294, y0 + h0 + 8, "LEFT: DISASSEMBLED INSTRUCTION", size=14.5)
+    s.curly_brace_h(326, 662, y0 + h0 + 8, "RIGHT: ACCESSED / UPDATED STATE", size=14.5)
 
-    s.text(340, 198, "(Unwritten NOT_INIT registers stay hidden to reduce noise)", size=15.5, anchor="middle")
+    s.text(340, 198, "(Unwritten & untouched registers stay hidden to reduce noise)", size=15.0, anchor="middle")
 
     s.save(ASSETS / "ch08-log-line-anatomy.svg")
 
@@ -139,14 +139,14 @@ def draw_loop_states() -> None:
     # Vertical separator line in middle
     s.line(284, 20, 284, 246, width=1.3, dashed=True)
 
-    # --- RIGHT SIDE: CASE 5 BOUNDED COUNTDOWN ---
-    s.text(484, 26, "CASE 5:  BOUNDED COUNTDOWN", size=17.5, anchor="middle", letter_spacing=0.04)
+    # --- RIGHT SIDE: CASES 5 & 6 BOUNDED COUNTDOWN (SCHEMATIC) ---
+    s.text(484, 26, "CASES 5 & 6:  BOUNDED COUNTDOWN", size=17.0, anchor="middle", letter_spacing=0.04)
 
     # 4 compact state boxes stepping downward/across cleanly in 2 rows!
-    # Row 1: [ R1 = 3 ]  -->  [ R1 = P2 ]  -->  [ R1 = P1 ]
+    # Row 1: [ R1 = 3 ]  -->  [ R1 = 2 ]  -->  [ R1 = 1 ]
     bw, bh, y_r1 = 92, 42, 62
     xs = [314, 438, 562]
-    vals = ["R1 = 3", "R1 = P2", "R1 = P1"]
+    vals = ["R1 = 3", "R1 = 2", "R1 = 1"]
     subs = ["entry", "pass 1", "pass 2"]
     for i in range(3):
         s.text(xs[i] + bw / 2, y_r1 - 7, subs[i], size=14.0, anchor="middle")
@@ -156,7 +156,7 @@ def draw_loop_states() -> None:
     s.rounded_path([(xs[0] + bw + 3, y_r1 + 21), (xs[1] - 3, y_r1 + 21)], arrow=True)
     s.rounded_path([(xs[1] + bw + 3, y_r1 + 21), (xs[2] - 3, y_r1 + 21)], arrow=True)
 
-    # Row 2: curves down from [ R1 = P1 ] to [ R1 = P0 (pass 3) ] --> [ SLOT 7: exit (R0 = 30!) ]
+    # Row 2: curves down from [ R1 = 1 ] to [ R1 = 0 (pass 3) ] --> [ SLOT 7: exit (R0 = 30!) ]
     y_r2 = 158
     s.rounded_path(
         [(xs[2] + bw / 2, y_r1 + bh), (xs[2] + bw / 2, 128),
@@ -165,7 +165,7 @@ def draw_loop_states() -> None:
     )
 
     s.box(314, y_r2, 96, bh)
-    s.text(362, y_r2 + 27, "R1 = P0", size=17.0, anchor="middle")
+    s.text(362, y_r2 + 27, "R1 = 0", size=17.0, anchor="middle")
     s.text(362, y_r2 + bh + 18, "fallthrough!", size=14.5, anchor="middle")
 
     s.hollow_arrow(418, y_r2 + 21, 462, y_r2 + 21, bend=-3.0)
@@ -176,7 +176,7 @@ def draw_loop_states() -> None:
     s.text(ex + ew / 2, ey + 41, "APPROVED!  (R0 = 30)", size=16.0, anchor="middle")
     s.burst_ticks(ex, ey, ew, eh, sides="r")
 
-    s.text(484, 246, "18 insns simulated  (limit: 1,000,000)", size=15.0, anchor="middle")
+    s.text(484, 246, "Schematic model  (processed 16 insns on Linux 6.18)", size=14.5, anchor="middle")
 
     s.save(ASSETS / "ch08-loop-states.svg")
 

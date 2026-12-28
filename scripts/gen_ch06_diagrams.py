@@ -3,7 +3,7 @@
 scripts/gen_ch06_diagrams.py
 Generate Chapter 6's two Crafting Interpreters-style pen-and-ink SVG diagrams:
   1. book/assets/ch06-bpf-attr-compat.svg  (union bpf_attr size compatibility & tail-zero check)
-  2. book/assets/ch06-fd-pin-refcnt.svg    (anon_inode FD, bpffs pin, and bpf_link holding refcnt)
+  2. book/assets/ch06-fd-pin-refcnt.svg    (open struct file, bpffs pin, and bpf_link holding refcnt)
 """
 from pathlib import Path
 from ci_sketch import Sketch
@@ -58,25 +58,25 @@ def draw_bpf_attr_compat() -> None:
 
 def draw_fd_pin_refcnt() -> None:
     s = Sketch(
-        680, 264,
-        "Three kinds of handles—an open anon_inode file descriptor, a pinned path in /sys/fs/bpf, and an attached bpf_link hook—each hold +1 on struct bpf_prog refcnt in Ring 0 RAM",
+        680, 268,
+        "Three kinds of handles—an open anon_inode struct file, a pinned path in /sys/fs/bpf, and an attached bpf_link hook—each hold +1 on struct bpf_prog refcnt; reaching 0 schedules deferred RCU teardown",
         seed=602,
     )
 
     holders = [
-        (32,  "drops on close() / exit",   "Process:  prog_fd = 3"),
-        (106, "bpffs pin (survives exit!)", "/sys/fs/bpf/my_prog"),
-        (180, "active event attachment",    "Attached hook (bpf_link)"),
+        (32,  "drops when last FD closes",   "Open struct file  (fd = 3)"),
+        (106, "bpffs pin (drops on unlink)", "/sys/fs/bpf/ch06_probe_pid"),
+        (180, "active event attachment",     "Attached hook  (bpf_link)"),
     ]
 
     for y, tag, label in holders:
-        s.text(117, y - 8, tag, size=14.0, anchor="middle")
-        s.box(24, y, 216, 42)
-        s.divider_v(210, y, 42, gap=2.5)
-        s.text(117, y + 27, label, size=16.0, anchor="middle")
+        s.text(119, y - 8, tag, size=14.0, anchor="middle")
+        s.box(22, y, 224, 42)
+        s.divider_v(216, y, 42, gap=2.5)
+        s.text(119, y + 27, label, size=15.5, anchor="middle")
 
     # Central Ring 0 object: struct bpf_prog
-    kx, ky, kw, kh = 314, 75, 202, 104
+    kx, ky, kw, kh = 312, 75, 196, 104
     s.box(kx, ky, kw, kh)
     s.divider_h(kx, ky + 32, kw, gap=3.0)
     s.divider_h(kx, ky + 68, kw, gap=3.0)
@@ -85,24 +85,24 @@ def draw_fd_pin_refcnt() -> None:
     s.text(kx + kw / 2, ky + 92, "id · xlated · JIT code", size=15.0, anchor="middle")
 
     # Three open pointer rings converging cleanly onto struct bpf_prog
-    s.ptr_ring(225, 53,  [(274, 53), (274, 96), (kx - 3, 96)], arrow=True, r=4.2)
-    s.text(255, 45, "+1", size=14.5, anchor="middle")
+    s.ptr_ring(231, 53,  [(275, 53), (275, 96), (kx - 3, 96)], arrow=True, r=4.2)
+    s.text(257, 45, "+1", size=14.5, anchor="middle")
 
-    s.ptr_ring(225, 127, [(kx - 3, 127)], arrow=True, r=4.2)
-    s.text(268, 119, "+1", size=14.5, anchor="middle")
+    s.ptr_ring(231, 127, [(kx - 3, 127)], arrow=True, r=4.2)
+    s.text(271, 119, "+1", size=14.5, anchor="middle")
 
-    s.ptr_ring(225, 201, [(274, 201), (274, 158), (kx - 3, 158)], arrow=True, r=4.2)
-    s.text(255, 193, "+1", size=14.5, anchor="middle")
+    s.ptr_ring(231, 201, [(275, 201), (275, 158), (kx - 3, 158)], arrow=True, r=4.2)
+    s.text(257, 193, "+1", size=14.5, anchor="middle")
 
-    # Right dashed box: freed when refcnt drops to 0
-    s.hollow_arrow(kx + kw + 6, 127, 558, 127, bend=-2.0)
-    s.box(562, 99, 98, 56, dashed=True)
-    s.text(611, 121, "refcnt -> 0", size=15.0, anchor="middle")
-    s.text(611, 143, "FREED!", size=16.0, anchor="middle")
+    # Right dashed box: deferred RCU teardown when refcnt reaches 0
+    s.hollow_arrow(kx + kw + 5, 127, 542, 127, bend=-2.0)
+    s.box(546, 97, 114, 60, dashed=True)
+    s.text(603, 120, "refcnt -> 0", size=15.0, anchor="middle")
+    s.text(603, 143, "DEFERRED FREE", size=15.0, anchor="middle")
 
-    s.text(340, 250,
-           "As long as at least one handle holds +1, struct bpf_prog stays alive in Ring 0",
-           size=15.0, anchor="middle")
+    s.text(340, 252,
+           "At refcnt == 0, __bpf_prog_put() schedules deferred RCU + workqueue cleanup",
+           size=14.5, anchor="middle")
 
     s.save(ASSETS / "ch06-fd-pin-refcnt.svg")
 

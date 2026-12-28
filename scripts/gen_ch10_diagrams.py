@@ -102,14 +102,14 @@ def draw_null_refinement() -> None:
     s.box(bx, by, bw, bh)
     s.text(bx + bw / 2, by + 24, "SLOT 12:   if r0 == 0 goto exit", size=17.0, anchor="middle")
 
-    # --- LEFT BRANCH: r0 == 0 (NULL -> EXIT) ---
+    # --- LEFT BRANCH: r0 == 0 (NULL -> XDP_ABORTED EXIT) ---
     s.text(118, 90, "TRUE (r0 == 0)", size=15.0, anchor="middle")
     s.rounded_path([(bx, by + 18), (118, by + 18), (118, 166)], radius=12.0, arrow=True)
 
-    nx, ny, nw, nh = 30, 168, 176, 62
+    nx, ny, nw, nh = 24, 168, 188, 62
     s.box(nx, ny, nw, nh, dashed=True)
-    s.text(nx + nw / 2, ny + 25, "R0 = 0  (NULL)", size=16.5, anchor="middle")
-    s.text(nx + nw / 2, ny + 48, "SLOT 22:  exit", size=16.5, anchor="middle")
+    s.text(nx + nw / 2, ny + 25, "R0 = 0  (XDP_ABORTED)", size=15.5, anchor="middle")
+    s.text(nx + nw / 2, ny + 48, "SLOT 22:  exit", size=16.0, anchor="middle")
 
     # --- RIGHT BRANCH: r0 != 0 (REFINED TO SAFE POINTER!) ---
     s.text(566, 90, "FALSE (r0 != 0)", size=15.0, anchor="middle")
@@ -126,7 +126,7 @@ def draw_null_refinement() -> None:
     s.box(mx, my, mw, mh)
     s.divider_v(mx + mw / 2, my, mh, gap=2.5)
     s.text(mx + 86, my + 25, "+0: packets (8B)", size=16.0, anchor="middle")
-    s.text(mx + 258, my + 25, "+8: payload_sum (8B)", size=16.0, anchor="middle")
+    s.text(mx + 258, my + 25, "+8: tag_sum (8B)", size=16.0, anchor="middle")
 
     # Pointer ring from refined R0 compartment curving down onto top of Map value!
     s.ptr_ring(rx + rw - 17, ry + 19,

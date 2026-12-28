@@ -88,11 +88,11 @@ def draw_prog_test_run() -> None:
     s.text(ix + iw / 2, iy + 24, "data_in:  [Eth][0x10][0x25]", size=16.0, anchor="middle")
     s.text(ix + iw / 2, iy + 47, "repeat = 100,000", size=15.5, anchor="middle")
 
-    # User Space Output (top right)
-    ox, oy, ow, oh = 396, 20, 246, 62
+    # User Space Output (top right): cumulative 100,000 in-place edits -> 0x30!
+    ox, oy, ow, oh = 392, 20, 252, 62
     s.box(ox, oy, ow, oh)
-    s.text(ox + ow / 2, oy + 24, "data_out: [Eth][0x35][0x25]", size=16.0, anchor="middle")
-    s.text(ox + ow / 2, oy + 47, "retval = PASS  ·  avg = 8 ns", size=15.5, anchor="middle")
+    s.text(ox + ow / 2, oy + 24, "data_out: [Eth][0x30][0x25]", size=16.0, anchor="middle")
+    s.text(ox + ow / 2, oy + 47, "retval = PASS  ·  mean = 5 ns", size=15.5, anchor="middle")
     s.burst_ticks(ox, oy, ow, oh, sides="r")
 
     # User / Kernel privilege boundary
@@ -107,13 +107,13 @@ def draw_prog_test_run() -> None:
     s.rounded_path([(488, 150), (488, oy + oh + 3)], arrow=True)
     s.text(498, 108, "1 copy out", size=14.5)
 
-    # Ring 0: in-kernel struct xdp_buff + tight timed JIT loop
-    bx, by, bw, bh = 64, 158, 176, 58
+    # Ring 0: single reused struct xdp_buff + tight timed JIT loop
+    bx, by, bw, bh = 56, 158, 186, 58
     s.box(bx, by, bw, bh)
-    s.text(bx + bw / 2, by + 23, "struct xdp_buff", size=16.0, anchor="middle")
-    s.text(bx + bw / 2, by + 45, "pkt[14]: 0x10 -> 0x35", size=15.0, anchor="middle")
+    s.text(bx + bw / 2, by + 23, "1 reused xdp_buff", size=16.0, anchor="middle")
+    s.text(bx + bw / 2, by + 45, "pkt[14] += 0x25 (-> 0x30)", size=14.5, anchor="middle")
 
-    s.hollow_arrow(246, 187, 282, 187, bend=-2.5)
+    s.hollow_arrow(248, 187, 282, 187, bend=-2.5)
 
     lx, ly, lw, lh = 286, 152, 254, 70
     s.box(lx, ly, lw, lh)
@@ -129,7 +129,7 @@ def draw_prog_test_run() -> None:
     s.text(588, ly + 42, "x 100k!", size=15.5)
 
     s.text(340, 250,
-           "Zero syscall crossings inside the 100,000-iteration timing loop",
+           "100,000 runs reuse one xdp_buff in Ring 0  (zero per-run syscalls)",
            size=15.0, anchor="middle")
 
     s.save(ASSETS / "ch07-prog-test-run.svg")

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 264" width="680" height="264" role="img" aria-label="Three kinds of handles—an open anon_inode file descriptor, a pinned path in /sys/fs/bpf, and an attached bpf_link hook—each hold +1 on struct bpf_prog refcnt in Ring 0 RAM">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 268" width="680" height="268" role="img" aria-label="Three kinds of handles—an open anon_inode struct file, a pinned path in /sys/fs/bpf, and an attached bpf_link hook—each hold +1 on struct bpf_prog refcnt; reaching 0 schedules deferred RCU teardown">
   <defs>
     <style>
       @font-face {
@@ -10,63 +10,63 @@
     </style>
     
   </defs>
-  <rect x="0" y="0" width="680" height="264" fill="#ffffff"/>
-  <text x="117.0" y="24.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">drops on close() / exit</text>
-  <rect x="24.0" y="32.0" width="216.0" height="42.0" fill="#ffffff"/>
-  <path d="M 24.00 32.00 C 47.76 31.94, 72.24 31.85, 96.00 31.91 C 119.76 31.92, 144.24 31.76, 168.00 31.85 C 191.76 31.85, 216.24 31.81, 240.00 32.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 24.00 32.00 C 24.20 45.86, 24.28 60.14, 24.00 74.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 240.00 32.00 C 240.19 45.86, 239.84 60.14, 240.00 74.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 23.70 74.00 C 47.53 73.75, 72.07 73.79, 95.90 74.25 C 119.73 74.18, 144.27 73.60, 168.10 73.66 C 191.93 73.90, 216.47 74.10, 240.30 74.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 210.00 34.50 C 209.72 46.71, 210.26 59.29, 210.00 71.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="117.0" y="59.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Process:  prog_fd = 3</text>
-  <text x="117.0" y="98.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">bpffs pin (survives exit!)</text>
-  <rect x="24.0" y="106.0" width="216.0" height="42.0" fill="#ffffff"/>
-  <path d="M 24.00 106.00 C 47.76 106.08, 72.24 106.38, 96.00 106.34 C 119.76 106.51, 144.24 106.65, 168.00 106.31 C 191.76 106.07, 216.24 106.44, 240.00 106.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 24.00 106.00 C 23.90 119.86, 23.74 134.14, 24.00 148.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 240.00 106.00 C 240.12 119.86, 240.20 134.14, 240.00 148.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 23.70 148.00 C 47.53 147.99, 72.07 147.91, 95.90 148.02 C 119.73 148.40, 144.27 148.36, 168.10 148.32 C 191.93 148.32, 216.47 148.38, 240.30 148.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 210.00 108.50 C 209.73 120.71, 210.28 133.29, 210.00 145.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="117.0" y="133.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">/sys/fs/bpf/my_prog</text>
-  <text x="117.0" y="172.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">active event attachment</text>
-  <rect x="24.0" y="180.0" width="216.0" height="42.0" fill="#ffffff"/>
-  <path d="M 24.00 180.00 C 47.76 179.66, 72.24 180.32, 96.00 180.11 C 119.76 180.32, 144.24 179.92, 168.00 180.25 C 191.76 180.21, 216.24 179.73, 240.00 180.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 24.00 180.00 C 23.87 193.86, 23.98 208.14, 24.00 222.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 240.00 180.00 C 239.64 193.86, 239.66 208.14, 240.00 222.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 23.70 222.00 C 47.53 221.57, 72.07 222.14, 95.90 221.75 C 119.73 221.91, 144.27 222.39, 168.10 222.39 C 191.93 222.48, 216.47 222.29, 240.30 222.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 210.00 182.50 C 210.11 194.71, 209.84 207.29, 210.00 219.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="117.0" y="207.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Attached hook (bpf_link)</text>
-  <rect x="314.0" y="75.0" width="202.0" height="104.0" fill="#ffffff"/>
-  <path d="M 314.00 75.00 C 336.22 75.48, 359.11 75.11, 381.33 75.35 C 403.55 74.80, 426.45 74.64, 448.67 74.80 C 470.89 74.90, 493.78 75.17, 516.00 75.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 314.00 75.00 C 314.02 109.32, 314.37 144.68, 314.00 179.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 516.00 75.00 C 516.15 109.32, 515.74 144.68, 516.00 179.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 313.70 179.00 C 335.99 178.99, 358.95 179.32, 381.23 179.31 C 403.52 179.06, 426.48 178.75, 448.77 179.04 C 471.05 179.10, 494.01 179.09, 516.30 179.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 317.00 107.00 C 338.56 106.99, 360.77 106.97, 382.33 107.15 C 403.89 106.97, 426.11 107.00, 447.67 106.94 C 469.23 107.05, 491.44 107.20, 513.00 107.00" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 317.00 143.00 C 338.56 143.17, 360.77 143.00, 382.33 142.72 C 403.89 142.99, 426.11 142.51, 447.67 142.80 C 469.23 143.11, 491.44 142.72, 513.00 143.00" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="415.0" y="97.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">struct bpf_prog</text>
-  <text x="415.0" y="131.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">refcnt = 3</text>
-  <text x="415.0" y="167.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">id · xlated · JIT code</text>
-  <path d="M 225.00 48.92 C 227.32 48.86, 229.43 50.68, 229.38 53.00 C 229.38 55.32, 227.32 57.16, 225.00 57.22 C 222.68 57.42, 220.99 55.32, 220.86 53.00 C 220.61 50.68, 222.68 49.03, 225.00 48.98 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
-  <path d="M 221.98 55.60 Q 225.00 57.70 228.02 55.60" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
-  <path d="M 229.80 53.00 L 263.00 52.81 Q 274.00 53.00 274.22 64.04 L 274.09 84.99 Q 274.00 96.00 285.11 95.88 L 306.50 96.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 311.00 96.00 L 302.80 92.00 L 302.80 100.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
-  <text x="255.0" y="45.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">+1</text>
-  <path d="M 225.00 122.51 C 227.32 122.94, 229.33 124.68, 229.23 127.00 C 229.36 129.32, 227.32 131.08, 225.00 130.91 C 222.68 131.35, 221.11 129.32, 220.72 127.00 C 220.79 124.68, 222.68 122.60, 225.00 122.86 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
-  <path d="M 221.98 129.60 Q 225.00 131.70 228.02 129.60" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
-  <path d="M 229.80 127.00 C 255.11 126.96, 281.19 126.96, 306.50 127.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 311.00 127.00 L 302.80 123.00 L 302.80 131.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
-  <text x="268.0" y="119.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">+1</text>
-  <path d="M 225.00 196.61 C 227.32 196.55, 229.06 198.68, 229.01 201.00 C 229.13 203.32, 227.32 205.45, 225.00 205.08 C 222.68 204.96, 220.79 203.32, 220.93 201.00 C 220.60 198.68, 222.68 196.98, 225.00 197.00 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
-  <path d="M 221.98 203.60 Q 225.00 205.70 228.02 203.60" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
-  <path d="M 229.80 201.00 L 263.16 200.93 Q 274.00 201.00 274.04 189.84 L 273.86 169.13 Q 274.00 158.00 284.76 158.01 L 306.50 158.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 311.00 158.00 L 302.80 154.00 L 302.80 162.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
-  <text x="255.0" y="193.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">+1</text>
-  <path d="M 522.00 128.90 Q 534.25 127.75 546.50 130.10 L 546.50 134.00 L 558.00 127.00 L 546.50 120.00 L 546.50 123.90 Q 534.25 122.25 522.00 125.10 Z" fill="#ffffff" stroke="#161616" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/>
-  <rect x="562.0" y="99.0" width="98.0" height="56.0" fill="#ffffff"/>
-  <path d="M 562.00 99.00 C 594.34 99.01, 627.66 99.01, 660.00 99.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <path d="M 562.00 99.00 C 561.67 117.48, 562.26 136.52, 562.00 155.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <path d="M 660.00 99.00 C 659.69 117.48, 660.13 136.52, 660.00 155.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <path d="M 561.70 155.00 C 594.24 155.24, 627.76 154.60, 660.30 155.00" fill="none" stroke="#161616" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <text x="611.0" y="121.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">refcnt -&gt; 0</text>
-  <text x="611.0" y="143.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">FREED!</text>
-  <text x="340.0" y="250.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">As long as at least one handle holds +1, struct bpf_prog stays alive in Ring 0</text>
+  <rect x="0" y="0" width="680" height="268" fill="#ffffff"/>
+  <text x="119.0" y="24.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">drops when last FD closes</text>
+  <rect x="22.0" y="32.0" width="224.0" height="42.0" fill="#ffffff"/>
+  <path d="M 22.00 32.00 C 46.64 31.94, 72.03 31.85, 96.67 31.91 C 121.31 31.92, 146.69 31.76, 171.33 31.85 C 195.97 31.85, 221.36 31.81, 246.00 32.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 22.00 32.00 C 22.20 45.86, 22.28 60.14, 22.00 74.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 246.00 32.00 C 246.19 45.86, 245.84 60.14, 246.00 74.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 21.70 74.00 C 46.41 73.75, 71.86 73.79, 96.57 74.25 C 121.27 74.18, 146.73 73.60, 171.43 73.66 C 196.14 73.90, 221.59 74.10, 246.30 74.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 216.00 34.50 C 215.72 46.71, 216.26 59.29, 216.00 71.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="119.0" y="59.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Open struct file  (fd = 3)</text>
+  <text x="119.0" y="98.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">bpffs pin (drops on unlink)</text>
+  <rect x="22.0" y="106.0" width="224.0" height="42.0" fill="#ffffff"/>
+  <path d="M 22.00 106.00 C 46.64 106.08, 72.03 106.38, 96.67 106.34 C 121.31 106.51, 146.69 106.65, 171.33 106.31 C 195.97 106.07, 221.36 106.44, 246.00 106.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 22.00 106.00 C 21.90 119.86, 21.74 134.14, 22.00 148.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 246.00 106.00 C 246.12 119.86, 246.20 134.14, 246.00 148.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 21.70 148.00 C 46.41 147.99, 71.86 147.91, 96.57 148.02 C 121.27 148.40, 146.73 148.36, 171.43 148.32 C 196.14 148.32, 221.59 148.38, 246.30 148.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 216.00 108.50 C 215.73 120.71, 216.28 133.29, 216.00 145.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="119.0" y="133.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">/sys/fs/bpf/ch06_probe_pid</text>
+  <text x="119.0" y="172.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">active event attachment</text>
+  <rect x="22.0" y="180.0" width="224.0" height="42.0" fill="#ffffff"/>
+  <path d="M 22.00 180.00 C 46.64 179.66, 72.03 180.32, 96.67 180.11 C 121.31 180.32, 146.69 179.92, 171.33 180.25 C 195.97 180.21, 221.36 179.73, 246.00 180.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 22.00 180.00 C 21.87 193.86, 21.98 208.14, 22.00 222.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 246.00 180.00 C 245.64 193.86, 245.66 208.14, 246.00 222.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 21.70 222.00 C 46.41 221.57, 71.86 222.14, 96.57 221.75 C 121.27 221.91, 146.73 222.39, 171.43 222.39 C 196.14 222.48, 221.59 222.29, 246.30 222.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 216.00 182.50 C 216.11 194.71, 215.84 207.29, 216.00 219.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="119.0" y="207.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Attached hook  (bpf_link)</text>
+  <rect x="312.0" y="75.0" width="196.0" height="104.0" fill="#ffffff"/>
+  <path d="M 312.00 75.00 C 333.56 75.48, 355.77 75.11, 377.33 75.35 C 398.89 74.80, 421.11 74.64, 442.67 74.80 C 464.23 74.90, 486.44 75.17, 508.00 75.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 312.00 75.00 C 312.02 109.32, 312.37 144.68, 312.00 179.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 508.00 75.00 C 508.15 109.32, 507.74 144.68, 508.00 179.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 311.70 179.00 C 333.33 178.99, 355.61 179.32, 377.23 179.31 C 398.86 179.06, 421.14 178.75, 442.77 179.04 C 464.39 179.10, 486.67 179.09, 508.30 179.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 315.00 107.00 C 346.35 106.88, 378.65 107.01, 410.00 107.15 C 441.35 107.09, 473.65 107.19, 505.00 107.00" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 315.00 143.00 C 346.35 143.08, 378.65 143.21, 410.00 142.98 C 441.35 142.82, 473.65 143.25, 505.00 143.00" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="410.0" y="97.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">struct bpf_prog</text>
+  <text x="410.0" y="131.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">refcnt = 3</text>
+  <text x="410.0" y="167.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">id · xlated · JIT code</text>
+  <path d="M 231.00 48.96 C 233.32 48.98, 235.01 50.68, 235.44 53.00 C 235.31 55.32, 233.32 56.94, 231.00 57.22 C 228.68 57.45, 226.75 55.32, 226.59 53.00 C 226.92 50.68, 228.68 48.86, 231.00 49.03 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
+  <path d="M 227.98 55.60 Q 231.00 57.70 234.02 55.60" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
+  <path d="M 235.80 53.00 L 264.14 53.14 Q 275.00 53.00 274.97 64.02 L 275.17 85.15 Q 275.00 96.00 286.05 95.85 L 304.50 96.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 309.00 96.00 L 300.80 92.00 L 300.80 100.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
+  <text x="257.0" y="45.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">+1</text>
+  <path d="M 231.00 123.03 C 233.32 122.98, 235.20 124.68, 234.95 127.00 C 235.48 129.32, 233.32 131.25, 231.00 131.32 C 228.68 131.19, 226.94 129.32, 226.65 127.00 C 226.51 124.68, 228.68 122.94, 231.00 122.93 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
+  <path d="M 227.98 129.60 Q 231.00 131.70 234.02 129.60" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
+  <path d="M 235.80 127.00 C 258.47 127.17, 281.83 126.69, 304.50 127.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 309.00 127.00 L 300.80 123.00 L 300.80 131.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
+  <text x="271.0" y="119.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">+1</text>
+  <path d="M 231.00 196.95 C 233.32 197.11, 235.12 198.68, 235.19 201.00 C 235.00 203.32, 233.32 205.26, 231.00 205.01 C 228.68 205.16, 226.56 203.32, 226.76 201.00 C 226.61 198.68, 228.68 196.55, 231.00 196.66 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
+  <path d="M 227.98 203.60 Q 231.00 205.70 234.02 203.60" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
+  <path d="M 235.80 201.00 L 263.86 200.94 Q 275.00 201.00 275.20 189.91 L 274.81 168.99 Q 275.00 158.00 286.10 157.84 L 304.50 158.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 309.00 158.00 L 300.80 154.00 L 300.80 162.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
+  <text x="257.0" y="193.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">+1</text>
+  <path d="M 513.00 128.90 Q 521.75 127.75 530.50 130.10 L 530.50 134.00 L 542.00 127.00 L 530.50 120.00 L 530.50 123.90 Q 521.75 122.25 513.00 125.10 Z" fill="#ffffff" stroke="#161616" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/>
+  <rect x="546.0" y="97.0" width="114.0" height="60.0" fill="#ffffff"/>
+  <path d="M 546.00 97.00 C 583.62 97.24, 622.38 96.89, 660.00 97.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <path d="M 546.00 97.00 C 545.93 116.80, 546.21 137.20, 546.00 157.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <path d="M 660.00 97.00 C 660.37 116.80, 660.25 137.20, 660.00 157.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <path d="M 545.70 157.00 C 583.52 157.02, 622.48 156.71, 660.30 157.00" fill="none" stroke="#161616" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <text x="603.0" y="120.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">refcnt -&gt; 0</text>
+  <text x="603.0" y="143.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">DEFERRED FREE</text>
+  <text x="340.0" y="252.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">At refcnt == 0, __bpf_prog_put() schedules deferred RCU + workqueue cleanup</text>
 </svg>

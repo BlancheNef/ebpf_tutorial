@@ -61,12 +61,12 @@ Before we inspect `R0`, look closely at what happens to all the *other* register
 ::: {.book-figure}
 ![](../assets/ch10-helper-abi.svg)
 
-[Figure 10.1 — Register survival across `call bpf_map_lookup_elem#1`: `R1` (`map_ptr`) and `R2` (`fp - 4` stack key pointer) pass arguments in, `clear_caller_saved_regs()` wipes `R1..R5` back to `NOT_INIT`, `R0` receives `map_value_or_null`, and callee-saved `R6` survives untouched.]{.figure-caption}
+[Figure 10.1 — Register survival across `call bpf_map_lookup_elem#1`: `R1` (`map_ptr`) and `R2` (`fp - 4` stack key pointer) pass arguments in; `check_helper_call()` resets `R1..R5` to `NOT_INIT`, places `map_value_or_null` in `R0`, and leaves callee-saved `R6` intact.]{.figure-caption}
 :::
 
-Back in Chapter 3, we learned the CPU calling rule in theory: **`R0..R5` are caller-saved** (overwritten by every helper call), whereas **`R6..R9` are callee-saved** (safe lockers preserved across calls).
+Back in Chapter 3, we learned the CPU calling rule in theory: **`R0..R5` are caller-saved** (overwritten across helper calls), whereas **`R6..R9` are callee-saved** (preserved across calls).
 
-Inside `kernel/bpf/verifier.c`, `check_helper_call()` enforces that rule strictly by calling `clear_caller_saved_regs()`, resetting `R1` through `R5` to `NOT_INIT` the instant any `call` finishes! That means if our XDP packet program reads a payload byte `pkt[14]` *before* looking up our Map, storing `pkt[14]` in `R4` will lose it—we **must** store it in a callee-saved register like **`R6`**!
+Inside `kernel/bpf/verifier.c`, `check_helper_call()` enforces that rule statically by looping over `CALLER_SAVED_REGS` (`R1..R5`) and calling `mark_reg_not_init()`, making `R1` through `R5` unreadable (`!read_ok`) the instant any `call` finishes! That means if our XDP packet program reads a tag byte `pkt[14]` *before* looking up our Map, leaving it in `R4` will lose it—we must either save it in a callee-saved register like **`R6`** or spill it to an 8-byte stack slot (`fp - 16`).
 
 ---
 
@@ -108,25 +108,25 @@ On Linux 6.x, the Verifier **approves** it—look at slot `5`:
 6: (79) r1 = *(u64 *)(r0 +0)          ; R0=map_value(map=xdp_arr,ks=4,vs=16) R1=scalar()
 ```
 
-Notice there is no `_or_null` at all! Recall from Chapter 9 that an Array Map pre-allocates all `0 .. max_entries - 1` slots up front and never deletes entries. In Linux 6.x, `check_helper_call()` checks `can_elide_value_nullness()` (*elide* means *omit*): when the Map is an Array and the stack holds a statically known constant key (`0`) smaller than `max_entries` (`1`), the kernel already knows the lookup cannot return `NULL`, so it drops `PTR_MAYBE_NULL` immediately.
+Notice there is no `_or_null` at all! Recall from Chapter 9 that an Array Map pre-allocates all `0 .. max_entries - 1` slots up front and never deletes entries. In Linux 6.x, `check_helper_call()` checks `can_elide_value_nullness()` (*elide* means *omit*, enabled for **`BPF_MAP_TYPE_ARRAY` and `BPF_MAP_TYPE_PERCPU_ARRAY`**): whenever `meta.const_map_key` proves the stack holds a constant key `0 <= key < max_entries`, the lookup cannot fail at runtime, so the Verifier strips `PTR_MAYBE_NULL` immediately.
 
 ::: {.aside}
 **Always write `if r0 == 0` in portable code**  
-Do not skip the `NULL` check in real programs. Older Linux kernels still require `if r0 == 0` even on Array Maps, and any variable key or Hash Map always returns `map_value_or_null`.
+Do not skip the `NULL` check in real programs. Older Linux kernels still require `if r0 == 0` even on Array Maps, and any non-constant key or Hash Map always returns `map_value_or_null`.
 :::
 
-Now look at Figure 10.2 to see what happens the moment we insert **`if r0 == 0 goto exit`** right before touching `[r0 + 0]`.
+Now look at Figure 10.2 to see what happens when we insert **`if r0 == 0 goto exit`** right before touching `[r0 + 0]`.
 
 ::: {.book-figure}
 ![](../assets/ch10-null-refinement.svg)
 
-[Figure 10.2 — Flow-sensitive type refinement at `if r0 == 0`: on the taken branch (`r0 == 0`), `R0` becomes scalar `0` and exits cleanly; on the fallthrough branch (`r0 != 0`), `mark_ptr_or_null_reg()` strips `_or_null` and unlocks all 16 value bytes `[0..15]`.]{.figure-caption}
+[Figure 10.2 — Flow-sensitive type refinement at `if r0 == 0`: on the taken branch (`r0 == 0` is true), `R0` is `0` (`XDP_ABORTED` on XDP!) and jumps to `exit`; on the fallthrough branch (`r0 == 0` is false, so `r0 != 0`), `mark_ptr_or_null_regs()` strips `_or_null` and unlocks all 16 value bytes `[0..15]`.]{.figure-caption}
 :::
 
 When the Verifier reaches `if r0 == 0 goto exit`, it clones its register state and explores **both branches separately**:
 
-1. **Taken branch (`r0 == 0` is true)**: The Verifier knows `R0` is `0`, jumps straight to `exit` (returning `0`, which equals `XDP_ABORTED`), and never touches memory.
-2. **Fallthrough branch (`r0 != 0` is false)**: Because the `== 0` branch already jumped away, **`R0` is now guaranteed non-null on every instruction below!** Inside `kernel/bpf/verifier.c`, `mark_ptr_or_null_reg()` removes the `PTR_MAYBE_NULL` flag, transforming `R0`’s type from `map_value_or_null` into **`map_value(map=xdp_stats,ks=4,vs=16)`**!
+1. **Taken branch (`r0 == 0` is true)**: `R0` is known to be scalar `0` and jumps straight to `exit` without touching memory. *(Watch out for program-type return semantics: for `BPF_PROG_TYPE_XDP`, returning `R0 = 0` means **`XDP_ABORTED`**—dropping the packet with an error tracepoint! If a pure observability tool wants missing-key packets to keep flowing, its `r0 == 0` branch should jump to `r0 = XDP_PASS` instead of `exit`.)*
+2. **Fallthrough branch (`r0 == 0` is false, meaning `r0 != 0`)**: Because the `== 0` path already branched away, **`R0` is guaranteed non-null on every instruction below!** Inside `kernel/bpf/verifier.c`, `mark_ptr_or_null_regs()` clears `PTR_MAYBE_NULL`, refining `R0` from `map_value_or_null` into **`map_value(map=xdp_stats,ks=4,vs=16)`**!
 
 ::: {.aside}
 **What is `id=1` inside `map_value_or_null(id=1, ...)`?**  
@@ -139,23 +139,26 @@ Suppose you copy `r7 = r0` *before* testing `if r0 == 0`. The Verifier gives bot
 
 Let’s combine everything we have built across Chapters 7, 8, 9, and 10 into our first stateful kernel telemetry program!
 
-We create a **Hash Map** named `"xdp_stats"` (a Hash Map starts empty, so User Space seeds key `0` with zeroed counters first). Its 16-byte value holds two 64-bit counters (`struct xdp_stats { uint64_t packets; uint64_t payload_sum; }` at byte offsets `+0` and `+8`). For each incoming XDP packet:
+We create a **Hash Map** named `"xdp_stats"` whose 16-byte value holds two 64-bit counters (`struct xdp_stats { uint64_t packets; uint64_t tag_sum; }` at byte offsets `+0` and `+8`, where `tag_sum` accumulates the single tag byte `pkt[14]`). For each incoming XDP packet:
 
 1. **Slots `0..4`**: Load `data` (`R2`) and `data_end` (`R3`), check `data + 15 <= data_end`, and jump to `XDP_DROP` (slot `21`) if the packet is shorter than 15 bytes.
-2. **Slot `5`**: Read payload byte `pkt[14]` into **callee-saved `R6`** so it survives the upcoming helper call!
+2. **Slot `5`**: Read tag byte `pkt[14]` into **callee-saved `R6`** so it survives the upcoming helper call!
 3. **Slots `6..11`**: Store key `0` at `fp - 4`, point `R2` to `fp - 4`, load `map_ptr` into `R1` via `BPF_LD_MAP_FD`, and call `bpf_map_lookup_elem#1`.
-4. **Slot `12`**: Check `if r0 == 0 goto +9` (to `22: exit`), refining `R0` into `map_value(map=xdp_stats,ks=4,vs=16)`!
-5. **Slots `13..22`**: Add `+1` to `stats->packets` (`[r0 + 0]`), add **`R6`** into `stats->payload_sum` (`[r0 + 8]`), and return `XDP_PASS (2)`!
+4. **Slot `12`**: Check `if r0 == 0 goto +9` (jumping to `22: exit` with `R0 == 0 == XDP_ABORTED` if key `0` is missing, and refining `R0` into `map_value(map=xdp_stats,ks=4,vs=16)` on fallthrough!).
+5. **Slots `13..22`**: Add `+1` to `stats->packets` (`[r0 + 0]`), add **`R6`** into `stats->tag_sum` (`[r0 + 8]`), and return `XDP_PASS (2)`!
 
 ```{.c snippet="code/ch10/helpers_and_null_refinement.c" region="xdp-map-counter-prog" location="code/ch10/helpers_and_null_refinement.c · build_xdp_stats_prog()" note="23-slot XDP telemetry program combining packet bounds proof, R6 preservation, Map lookup, and NULL refinement"}
 ```
 
-In `main()`, after loading `live_prog` at `log_level = 2`, we send **three valid 18-byte packets** (`pkt[14] = 10`, `20`, and `12`) plus **one too-short 14-byte packet** into Ring 0 via `raw_bpf_prog_test_run()`, then read our Map straight back into User Space:
+In `main()`, after loading `live_prog` at `log_level = 2`, we test **both** runtime Map states:
 
-```{.c snippet="code/ch10/helpers_and_null_refinement.c" region="run-live-map-telemetry" location="code/ch10/helpers_and_null_refinement.c · main()" note="Drive four synthetic packets through Ring 0 and read accumulated Map counters from User Space"}
+1. **Before seeding `key = 0`** (while our Hash Map is still empty), we send an 18-byte packet and assert that `verdict == XDP_ABORTED (0)`—proving that *"Verifier-approved"* does not automatically mean *"fail-open business logic"*!
+2. **After seeding `key = 0` with `{0, 0}`**, we send **three valid 18-byte packets** (`pkt[14] = 10`, `20`, and `12`) plus **one too-short 14-byte packet** (`XDP_DROP`), and assert the exact accumulated totals in User Space:
+
+```{.c snippet="code/ch10/helpers_and_null_refinement.c" region="run-live-map-telemetry" location="code/ch10/helpers_and_null_refinement.c · main()" note="Verify missing-key XDP_ABORTED behavior first, then seed key 0 and assert accumulated Ring 0 counters"}
 ```
 
-Run `sudo ./code/ch10/helpers_and_null_refinement` and watch slots `11..18` of `[4]` alongside the live telemetry readout in `[5]`:
+Run `sudo ./code/ch10/helpers_and_null_refinement` on Linux 6.18 and inspect slots `5..18` of `[4]` alongside `[5]`:
 
 ```text
 5: (71) r6 = *(u8 *)(r2 +14)          ; R6=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff))
@@ -167,28 +170,29 @@ Run `sudo ./code/ch10/helpers_and_null_refinement` and watch slots `11..18` of `
 12: (15) if r0 == 0x0 goto pc+9       ; R0=map_value(map=xdp_stats,ks=4,vs=16)
 13: (79) r1 = *(u64 *)(r0 +0)         ; R0=map_value(map=xdp_stats,ks=4,vs=16) R1=scalar()
 ...
-17: (0f) r1 += r6                     ; R1=scalar()
+17: (0f) r1 += r6                     ; R1=scalar() R6=scalar(...)
 
-[5] Ring 0 -> Map -> User Space Telemetry Readout:
+[5] Ring 0 -> Map -> User Space Telemetry Readout (PASS):
+    Missing-key 18B verdict  : 0 (XDP_ABORTED = 0 before key 0 seeded)
     Short 14B packet verdict : 1 (XDP_DROP = 1)
     Recorded valid packets   : 3  (expected 3)
-    Recorded payload_sum     : 42 (expected 10 + 20 + 12 = 42!)
+    Recorded tag_sum         : 42 (expected 10 + 20 + 12 = 42!)
 ```
 
 Look at three details right in that live kernel transcript:
 
 * At slot `6`, writing constant `0` into `*(u32 *)(r10 - 4)` printed **`fp-8=0000????`** (`STACK_ZERO` `'0'` from Chapter 8’s `slot_type_char[]` table!).
-* Look at slots `11` and `12` back to back: `R0` starts as **`map_value_or_null(id=1,map=xdp_stats,ks=4,vs=16)`** on slot `11`, and the instant slot `12`’s `if r0 == 0x0` falls through, `; R0=map_value(map=xdp_stats,ks=4,vs=16)` drops `_or_null` and unlocks bytes `0..15`!
-* Finally, in `[5]`, the short 14-byte packet returned `XDP_DROP (1)` without touching our Map, while the three valid packets updated kernel Map memory in place so User Space read back **`packets = 3`** and **`payload_sum = 42`**!
+* Look at slots `11` and `12` back to back: `R0` starts as **`map_value_or_null(id=1,map=xdp_stats,ks=4,vs=16)`** on slot `11`, and on slot `12`’s fallthrough branch, `; R0=map_value(map=xdp_stats,ks=4,vs=16)` drops `_or_null` and unlocks bytes `0..15`!
+* In `[5]`, our pre-seed packet confirmed `XDP_ABORTED (0)`, the short 14-byte packet returned `XDP_DROP (1)`, and the three seeded packets updated kernel Map memory in place so User Space read back **`packets = 3`** and **`tag_sum = 42`**!
 
 ::: {.kernel-mirror}
 [Kernel Mirror · `kernel/bpf/helpers.c` & `kernel/bpf/verifier.c`]{.kernel-mirror-title}
 
-Here is the exact call chain inside Linux 6.x that verified and ran our helper call:
+Here is the exact call chain inside Linux 6.18 that verified and ran our helper call:
 
 * **`bpf_map_lookup_elem_proto`** (`kernel/bpf/helpers.c`): Specifies `ARG_CONST_MAP_PTR` (`R1`), `ARG_PTR_TO_MAP_KEY` (`R2`), and `RET_PTR_TO_MAP_VALUE_OR_NULL` (`R0`).
-* **`check_helper_call()` → `check_func_arg()`** (`kernel/bpf/verifier.c`): Verifies that `R1` holds a `CONST_PTR_TO_MAP` and that `R2` (`fp - 4`) points to at least `map->key_size` (`4`) initialized bytes on the stack (`check_helper_mem_access()`), then calls **`clear_caller_saved_regs()`** to reset `R1..R5` to `NOT_INIT` and assigns a fresh `reg->id` (`++env->id_gen`) to `R0`. For Array Maps with a known constant key below `max_entries`, `can_elide_value_nullness()` lets it drop `PTR_MAYBE_NULL` right here.
-* **`check_cond_jmp_op()` → `mark_ptr_or_null_regs()`** (`kernel/bpf/verifier.c`): Recognizes `BPF_JEQ` / `BPF_JNE` comparing a `PTR_MAYBE_NULL` register against `0`, setting `R0 = 0` (`SCALAR_VALUE`) on the null branch and calling `mark_ptr_not_null_reg()` across all matching `reg->id` copies on the non-null branch.
+* **`check_helper_call()` → `check_func_arg()`** (`kernel/bpf/verifier.c:11683-11728`): Verifies that `R1` holds `CONST_PTR_TO_MAP` and `R2` (`fp - 4`) points to `map->key_size` (`4`) initialized stack bytes (`check_helper_mem_access()`), loops over `CALLER_SAVED_REGS` (`R1..R5`) calling **`mark_reg_not_init()`**, and assigns `R0`’s return type (dropping `PTR_MAYBE_NULL` via `can_elide_value_nullness()` on `ARRAY` / `PERCPU_ARRAY` Maps when `meta.const_map_key` is statically within `[0, max_entries)`).
+* **`check_cond_jmp_op()` → `mark_ptr_or_null_regs()`** (`kernel/bpf/verifier.c`): Recognizes `BPF_JEQ` / `BPF_JNE` comparing a `PTR_MAYBE_NULL` register against `0`, setting `R0 = 0` (`SCALAR_VALUE`) on the null branch and stripping `PTR_MAYBE_NULL` across all matching `reg->id` copies on the non-null branch.
 :::
 
 ---
@@ -196,9 +200,11 @@ Here is the exact call chain inside Linux 6.x that verified and ran our helper c
 ::: {.challenges-box}
 ## Challenges
 
-1. **Watch `id=1` refine two registers at once!**: In `build_xdp_stats_prog()`, insert `BPF_MOV64_REG(BPF_REG_7, BPF_REG_0)` right after `call bpf_map_lookup_elem` (remember to adjust earlier jump offsets by `+1`!), still test `if r0 == 0`, and then read/write `[r7 + 0]` and `[r7 + 8]` through **`R7`** instead of `R0`! Run under `sudo` and watch `log_level = 2` upgrade *both* `R0` and `R7` from `map_value_or_null(id=1,...)` to `map_value(...)`!
+1. **Make missing-key lookups fail-open (`XDP_PASS`), or watch `id=1` refine `R7`!**:
+   * *Part A (Fail-open policy)*: Change slot `12`’s jump offset from **`9`** (`-> 22: exit` with `R0 = 0`) to **`6`** (`-> 19: r0 = XDP_PASS`), and predict what `missing_key_verdict` becomes before running!
+   * *Part B (`id=1` alias refinement)*: Insert `BPF_MOV64_REG(BPF_REG_7, BPF_REG_0)` right after `call bpf_map_lookup_elem` (updating the fixed array capacity `23 -> 24`, earlier jump offset `16 -> 17`, `print_ch10_prog` count, and `raw_bpf_prog_load` count together!), still test `if r0 == 0`, and access `[r7 + 0]` and `[r7 + 8]` through **`R7`**. Watch `log_level = 2` upgrade *both* `R0` and `R7` from `map_value_or_null(id=1,...)` to `map_value(...)`!
 2. **Test `vs=16` bounds protection**: In `build_xdp_stats_prog()`, change offset `8` on slot `16` to **`16`** (`BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_0, 16)`—reaching 8 bytes past our 16-byte `struct xdp_stats`). Recompile and run under `sudo`. What exact error message does `check_map_access()` print?
-3. **Test Array Map lookup with a dynamic key**: In `build_no_null_check_prog()`, replace the constant key `0` with a runtime value—for example `r2 = *(u32 *)(r1 + 0)` stored to `fp - 4` (a value read from the packet context). Load it against the **Array Map** again. Does `map_value_or_null` come back? Explain why, using `get_constant_map_key()` in `check_helper_call()`.
+3. **Test Array Map lookup with a runtime scalar key (`ingress_ifindex`)**: In `build_no_null_check_prog()`, replace slot `0`’s constant key store with two instructions loading `xdp_md.ingress_ifindex` (a dynamic 32-bit `SCALAR_VALUE` at offset `+8`, unlike `xdp_md.data` at `+0` which is a packet pointer!): `BPF_LDX_MEM(BPF_W, BPF_REG_3, BPF_REG_1, offsetof(struct xdp_md, ingress_ifindex))` and `BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_3, -4)` (growing the array from `9` to `10` slots). Load it against the 1-entry **Array Map** (`xdp_arr`). Confirm that `meta.const_map_key` is no longer a known constant, bringing **`R0 invalid mem access 'map_value_or_null'`** right back!
 
 :::
 
@@ -231,7 +237,7 @@ In a flow-sensitive type system, a variable does *not* have one fixed type from 
 What makes Linux’s Verifier remarkable from a PL research perspective is that **it enforces flow-sensitive occurrence typing not on high-level source code, but on low-level register bytecode!** Because registers get copied (`r7 = r0`) and spilled onto the 512-byte stack (`*(u64 *)(r10 - 8) = r0`) before an `if` branch runs, `verifier.c` had to invent **symbolic equality IDs (`id=1`)** so refining one copy refines every register and spilled stack slot sharing `id=1` at the same time.
 
 ::: {.inline-aside}
-**Aside · When `id` tracking goes wrong (Real Kernel CVEs)**: Tracking shared `id` tags across branches, 32-bit subregister operations, and stack spills in 25,000 lines of C is tricky! Several real Linux privilege-escalation bugs (such as CVE-2022-23222, where pointer arithmetic on `*_OR_NULL` pointers wasn’t blocked uniformly across every new pointer type) came directly from edge cases in `mark_ptr_or_null_regs()`—one reason formal-methods papers like *Agni* (CAV ’23) and Safe-Rust kernel extensions like *Rex* (ATC ’25, which uses Rust’s compile-time `Option<&mut T>` instead of bytecode `id` tracking) study this exact boundary.
+**Aside · Nullable pointer rules and real kernel CVEs**: Enforcing uniform rules across every `PTR_MAYBE_NULL` pointer type in 25,000 lines of C is delicate! For example, **CVE-2022-23222** arose inside **`adjust_ptr_min_max_vals()`** (`kernel/bpf/verifier.c`), which failed to block pointer arithmetic on certain newly added `*_OR_NULL` pointer variants before a `NULL` check—motivating both formal abstract-domain verification of the Verifier (*Agni*, CAV ’23) and Safe-Rust kernel extension designs (*Rex*, USENIX ATC ’25) that enforce `Option<&mut T>` checks through Rust’s compiler rather than bytecode `id` tracking.
 :::
 
 ---

@@ -28,13 +28,13 @@
   <text x="118.0" y="90.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">TRUE (r0 == 0)</text>
   <path d="M 212.00 100.00 L 130.08 100.15 Q 118.00 100.00 118.17 112.21 L 118.00 161.50" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 118.00 166.00 L 122.00 157.80 L 114.00 157.80 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
-  <rect x="30.0" y="168.0" width="176.0" height="62.0" fill="#ffffff"/>
-  <path d="M 30.00 168.00 C 59.04 167.65, 88.96 168.05, 118.00 167.91 C 147.04 167.97, 176.96 168.18, 206.00 168.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <path d="M 30.00 168.00 C 29.91 188.46, 29.75 209.54, 30.00 230.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <path d="M 206.00 168.00 C 206.32 188.46, 205.75 209.54, 206.00 230.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <path d="M 29.70 230.00 C 58.84 229.63, 88.86 229.59, 118.00 229.68 C 147.14 229.87, 177.16 229.84, 206.30 230.00" fill="none" stroke="#161616" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <text x="118.0" y="193.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">R0 = 0  (NULL)</text>
-  <text x="118.0" y="216.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">SLOT 22:  exit</text>
+  <rect x="24.0" y="168.0" width="188.0" height="62.0" fill="#ffffff"/>
+  <path d="M 24.00 168.00 C 55.02 167.65, 86.98 168.05, 118.00 167.91 C 149.02 167.97, 180.98 168.18, 212.00 168.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <path d="M 24.00 168.00 C 23.91 188.46, 23.75 209.54, 24.00 230.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <path d="M 212.00 168.00 C 212.32 188.46, 211.75 209.54, 212.00 230.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <path d="M 23.70 230.00 C 54.82 229.63, 86.88 229.59, 118.00 229.68 C 149.12 229.87, 181.18 229.84, 212.30 230.00" fill="none" stroke="#161616" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <text x="118.0" y="193.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">R0 = 0  (XDP_ABORTED)</text>
+  <text x="118.0" y="216.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">SLOT 22:  exit</text>
   <text x="566.0" y="90.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">FALSE (r0 != 0)</text>
   <path d="M 468.00 100.00 L 494.08 99.90 Q 506.00 100.00 505.86 112.01 L 506.00 147.50" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 506.00 152.00 L 510.00 143.80 L 502.00 143.80 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
@@ -55,7 +55,7 @@
   <path d="M 303.70 260.00 C 326.44 259.61, 349.88 259.29, 372.62 259.55 C 395.36 259.31, 418.80 259.68, 441.54 259.95 C 464.28 259.98, 487.72 259.98, 510.46 259.57 C 533.20 259.78, 556.64 259.62, 579.38 260.20 C 602.12 260.31, 625.56 260.25, 648.30 260.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 476.00 224.50 C 476.01 235.39, 475.94 246.61, 476.00 257.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="390.0" y="247.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">+0: packets (8B)</text>
-  <text x="562.0" y="247.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">+8: payload_sum (8B)</text>
+  <text x="562.0" y="247.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">+8: tag_sum (8B)</text>
   <path d="M 561.00 168.66 C 563.37 168.72, 565.35 170.63, 565.16 173.00 C 565.41 175.37, 563.37 177.18, 561.00 177.31 C 558.63 177.23, 556.95 175.37, 556.78 173.00 C 556.91 170.63, 558.63 168.83, 561.00 169.01 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
   <path d="M 557.90 175.67 Q 561.00 177.82 564.10 175.67" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
   <path d="M 565.90 173.00 L 605.24 172.79 Q 616.00 173.00 615.83 184.17 L 616.00 215.50" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>

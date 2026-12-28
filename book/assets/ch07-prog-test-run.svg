@@ -18,16 +18,16 @@
   <path d="M 57.70 82.00 C 83.29 81.53, 109.65 82.04, 135.23 81.60 C 160.82 81.71, 187.18 82.01, 212.77 82.07 C 238.35 81.72, 264.71 81.72, 290.30 82.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="174.0" y="44.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">data_in:  [Eth][0x10][0x25]</text>
   <text x="174.0" y="67.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">repeat = 100,000</text>
-  <rect x="396.0" y="20.0" width="246.0" height="62.0" fill="#ffffff"/>
-  <path d="M 396.00 20.00 C 423.06 19.82, 450.94 20.21, 478.00 20.24 C 505.06 20.18, 532.94 20.33, 560.00 20.22 C 587.06 20.39, 614.94 20.19, 642.00 20.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 396.00 20.00 C 396.12 40.46, 395.77 61.54, 396.00 82.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 642.00 20.00 C 642.09 40.46, 641.69 61.54, 642.00 82.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 395.70 82.00 C 422.83 81.86, 450.77 82.21, 477.90 82.29 C 505.03 82.57, 532.97 82.52, 560.10 82.39 C 587.23 82.41, 615.17 81.84, 642.30 82.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="519.0" y="44.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">data_out: [Eth][0x35][0x25]</text>
-  <text x="519.0" y="67.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">retval = PASS  ·  avg = 8 ns</text>
-  <path d="M 646.00 45.15 C 647.92 44.09, 650.05 43.04, 652.00 42.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 646.00 51.00 C 648.31 50.93, 650.69 51.04, 653.00 51.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 646.00 56.85 C 648.01 57.95, 650.03 58.97, 652.00 60.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="392.0" y="20.0" width="252.0" height="62.0" fill="#ffffff"/>
+  <path d="M 392.00 20.00 C 419.72 19.82, 448.28 20.21, 476.00 20.24 C 503.72 20.18, 532.28 20.33, 560.00 20.22 C 587.72 20.39, 616.28 20.19, 644.00 20.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 392.00 20.00 C 392.12 40.46, 391.77 61.54, 392.00 82.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 644.00 20.00 C 644.09 40.46, 643.69 61.54, 644.00 82.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 391.70 82.00 C 419.49 81.86, 448.11 82.21, 475.90 82.29 C 503.69 82.57, 532.31 82.52, 560.10 82.39 C 587.89 82.41, 616.51 81.84, 644.30 82.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="518.0" y="44.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">data_out: [Eth][0x30][0x25]</text>
+  <text x="518.0" y="67.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">retval = PASS  ·  mean = 5 ns</text>
+  <path d="M 648.00 45.15 C 649.92 44.09, 652.05 43.04, 654.00 42.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 648.00 51.00 C 650.31 50.93, 652.69 51.04, 655.00 51.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 648.00 56.85 C 650.01 57.95, 652.03 58.97, 654.00 60.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="22.0" y="108.0" text-anchor="start" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">USER</text>
   <path d="M 20.00 118.00 C 43.47 117.84, 67.64 117.82, 91.11 118.18 C 114.58 117.94, 138.76 118.07, 162.22 118.08 C 185.69 117.92, 209.87 117.51, 233.33 117.72 C 256.80 117.47, 280.98 117.45, 304.44 117.58 C 327.91 118.11, 352.09 118.01, 375.56 118.21 C 399.02 117.95, 423.20 118.08, 446.67 117.62 C 470.13 117.41, 494.31 117.51, 517.78 117.64 C 541.24 117.78, 565.42 117.86, 588.89 117.62 C 612.36 117.37, 636.53 118.10, 660.00 118.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
   <text x="22.0" y="137.0" text-anchor="start" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">RING 0</text>
@@ -37,14 +37,14 @@
   <path d="M 488.00 150.00 C 488.06 130.03, 487.70 109.47, 488.00 89.50" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 488.00 85.00 L 484.00 93.20 L 492.00 93.20 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
   <text x="498.0" y="108.0" text-anchor="start" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">1 copy out</text>
-  <rect x="64.0" y="158.0" width="176.0" height="58.0" fill="#ffffff"/>
-  <path d="M 64.00 158.00 C 93.04 158.33, 122.96 158.02, 152.00 158.45 C 181.04 158.21, 210.96 158.46, 240.00 158.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 64.00 158.00 C 63.63 177.14, 63.64 196.86, 64.00 216.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 240.00 158.00 C 239.83 177.14, 240.20 196.86, 240.00 216.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 63.70 216.00 C 92.84 215.73, 122.86 216.35, 152.00 216.21 C 181.14 215.96, 211.16 216.45, 240.30 216.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="152.0" y="181.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">struct xdp_buff</text>
-  <text x="152.0" y="203.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">pkt[14]: 0x10 -&gt; 0x35</text>
-  <path d="M 246.00 188.90 Q 258.25 187.25 270.50 190.10 L 270.50 194.00 L 282.00 187.00 L 270.50 180.00 L 270.50 183.90 Q 258.25 181.75 246.00 185.10 Z" fill="#ffffff" stroke="#161616" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/>
+  <rect x="56.0" y="158.0" width="186.0" height="58.0" fill="#ffffff"/>
+  <path d="M 56.00 158.00 C 86.69 158.33, 118.31 158.02, 149.00 158.45 C 179.69 158.21, 211.31 158.46, 242.00 158.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 56.00 158.00 C 55.63 177.14, 55.64 196.86, 56.00 216.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 242.00 158.00 C 241.83 177.14, 242.20 196.86, 242.00 216.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 55.70 216.00 C 86.49 215.73, 118.21 216.35, 149.00 216.21 C 179.79 215.96, 211.51 216.45, 242.30 216.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="149.0" y="181.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">1 reused xdp_buff</text>
+  <text x="149.0" y="203.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">pkt[14] += 0x25 (-&gt; 0x30)</text>
+  <path d="M 248.00 188.90 Q 259.25 187.25 270.50 190.10 L 270.50 194.00 L 282.00 187.00 L 270.50 180.00 L 270.50 183.90 Q 259.25 181.75 248.00 185.10 Z" fill="#ffffff" stroke="#161616" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/>
   <rect x="286.0" y="152.0" width="254.0" height="70.0" fill="#ffffff"/>
   <path d="M 286.00 152.00 C 313.94 152.14, 342.73 152.40, 370.67 152.38 C 398.61 152.28, 427.39 152.29, 455.33 152.36 C 483.27 152.06, 512.06 152.06, 540.00 152.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 286.00 152.00 C 286.28 175.10, 285.64 198.90, 286.00 222.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
@@ -56,5 +56,5 @@
   <path d="M 540.00 174.00 L 569.01 173.88 Q 578.00 174.00 577.97 182.82 L 578.22 194.81 Q 578.00 204.00 569.04 204.06 L 546.50 204.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 542.00 204.00 L 550.20 208.00 L 550.20 200.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
   <text x="588.0" y="194.0" text-anchor="start" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">x 100k!</text>
-  <text x="340.0" y="250.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Zero syscall crossings inside the 100,000-iteration timing loop</text>
+  <text x="340.0" y="250.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">100,000 runs reuse one xdp_buff in Ring 0  (zero per-run syscalls)</text>
 </svg>

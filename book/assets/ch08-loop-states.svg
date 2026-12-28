@@ -31,7 +31,7 @@
   <text x="142.0" y="208.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">cur state == old state!</text>
   <text x="142.0" y="229.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">REJECTED: INFINITE LOOP</text>
   <path d="M 284.00 20.00 C 283.78 44.86, 283.80 70.47, 283.98 95.33 C 283.67 120.19, 284.23 145.81, 284.15 170.67 C 284.23 195.53, 283.73 221.14, 284.00 246.00" fill="none" stroke="#161616" stroke-width="1.30" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <text x="484.0" y="26.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.5px;font-weight:400;letter-spacing:0.04em;fill:#161616;">CASE 5:  BOUNDED COUNTDOWN</text>
+  <text x="484.0" y="26.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.04em;fill:#161616;">CASES 5 &amp; 6:  BOUNDED COUNTDOWN</text>
   <text x="360.0" y="55.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">entry</text>
   <rect x="314.0" y="62.0" width="92.0" height="42.0" fill="#ffffff"/>
   <path d="M 314.00 62.00 C 344.36 62.17, 375.64 62.05, 406.00 62.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
@@ -45,14 +45,14 @@
   <path d="M 438.00 62.00 C 438.17 75.86, 437.74 90.14, 438.00 104.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 530.00 62.00 C 529.97 75.86, 530.27 90.14, 530.00 104.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 437.70 104.00 C 468.26 104.24, 499.74 104.32, 530.30 104.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="484.0" y="89.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">R1 = P2</text>
+  <text x="484.0" y="89.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">R1 = 2</text>
   <text x="608.0" y="55.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">pass 2</text>
   <rect x="562.0" y="62.0" width="92.0" height="42.0" fill="#ffffff"/>
   <path d="M 562.00 62.00 C 592.36 61.66, 623.64 61.79, 654.00 62.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 562.00 62.00 C 561.91 75.86, 562.29 90.14, 562.00 104.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 654.00 62.00 C 654.18 75.86, 654.26 90.14, 654.00 104.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 561.70 104.00 C 592.26 104.06, 623.74 104.14, 654.30 104.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="608.0" y="89.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">R1 = P1</text>
+  <text x="608.0" y="89.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">R1 = 1</text>
   <path d="M 409.00 83.00 C 416.10 82.89, 423.40 83.07, 430.50 83.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 435.00 83.00 L 426.80 79.00 L 426.80 87.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
   <path d="M 533.00 83.00 C 540.10 83.19, 547.40 82.97, 554.50 83.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
@@ -64,7 +64,7 @@
   <path d="M 314.00 158.00 C 313.67 171.86, 314.35 186.14, 314.00 200.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 410.00 158.00 C 410.23 171.86, 410.32 186.14, 410.00 200.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 313.70 200.00 C 345.58 200.02, 378.42 200.17, 410.30 200.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="362.0" y="185.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">R1 = P0</text>
+  <text x="362.0" y="185.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">R1 = 0</text>
   <text x="362.0" y="218.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">fallthrough!</text>
   <path d="M 418.00 180.90 Q 434.25 178.75 450.50 182.10 L 450.50 186.00 L 462.00 179.00 L 450.50 172.00 L 450.50 175.90 Q 434.25 173.25 418.00 177.10 Z" fill="#ffffff" stroke="#161616" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/>
   <rect x="470.0" y="154.0" width="184.0" height="50.0" fill="#ffffff"/>
@@ -77,5 +77,5 @@
   <path d="M 658.00 173.15 C 659.93 172.19, 662.07 170.97, 664.00 170.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 658.00 179.00 C 660.31 179.00, 662.69 178.91, 665.00 179.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M 658.00 184.85 C 660.03 186.00, 661.98 186.95, 664.00 188.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="484.0" y="246.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">18 insns simulated  (limit: 1,000,000)</text>
+  <text x="484.0" y="246.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Schematic model  (processed 16 insns on Linux 6.18)</text>
 </svg>

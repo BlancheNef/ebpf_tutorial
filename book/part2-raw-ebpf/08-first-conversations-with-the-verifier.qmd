@@ -17,45 +17,44 @@ Catching those bugs *before* the program is allowed to run is the job of the **L
 
 Many newcomers fear Verifier error messages because a large Clang-compiled program can dump hundreds of lines of register state onto the screen at once. When you talk to the Verifier using tiny 2- to 8-instruction hand-written programs, that fear disappears: **a Verifier log is simply a clear, line-by-line diary of what the kernel knows about your virtual CPU after each instruction.**
 
-In this chapter, we will turn up `raw_bpf_prog_load()`’s diagnostic volume to **`log_level = 2`**, learn to read Verifier transcripts line by line, and hold five short conversations with Ring 0—four small mistakes that the Verifier catches immediately, followed by a working bounded loop that proves modern eBPF *does* allow loops.
+In this chapter, we will turn up `raw_bpf_prog_load()`’s diagnostic volume to **`log_level = 2`**, learn to read Linux 6.x Verifier transcripts line by line, and hold six short conversations with Ring 0—four small mistakes that the Verifier catches immediately, followed by two working bounded loops that reveal the difference between **what happens at runtime** and **what the Verifier proves statically**.
 
 ---
 
 ## 8.1 How to Read a `log_level = 2` Transcript
 
-Back in Chapter 6, our `raw_bpf_prog_load()` helper in `code/include/raw_bpf.h` accepted three optional diagnostic arguments: `log_level`, `log_buf`, and `log_size`. Throughout this chapter, we pass **`log_level = 2`** (`BPF_LOG_LEVEL2`) so we can watch the Verifier’s step-by-step reasoning not only when it rejects bad code, but also when it *approves* valid code.
+Back in Chapter 6, our `raw_bpf_prog_load()` helper in `code/include/raw_bpf.h` accepted three optional diagnostic arguments: `log_level`, `log_buf`, and `log_size`. Throughout this chapter, we pass **`log_level = 2`** (`BPF_LOG_LEVEL2`) so we get verbose state tracking across every explored instruction—both on rejections and on approvals.
 
 ::: {.aside}
-**The three `log_level` settings**  
-Inside `kernel/bpf/log.c`, `attr.log_level` controls how much the Verifier talks:
-`0` prints nothing at all;
-`1` prints a log *only* if verification fails;
-`2` (`BPF_LOG_LEVEL2`) prints every explored instruction and state change even when verification **succeeds**!
+**The `log_level` settings (`kernel/bpf/log.c`)**  
+`0` disables logging;
+`1` (`BPF_LOG_LEVEL1`) requests the basic verification log (detailed trace on rejection, and summary statistics such as `processed N insns` even on approval);
+`2` (`BPF_LOG_LEVEL2`) enables full step-by-step instruction, register-state, precision, and liveness logging on every run.
 :::
 
-Before we run our five programs, let’s learn the layout of a modern Linux 6.x Verifier transcript (formatted by `print_insn_state()` and `print_verifier_state()` inside **`kernel/bpf/log.c`**). Figure 8.1 splits a real transcript line at the semicolon `;`.
+Before we run our six programs, let’s learn the layout of a modern Linux 6.18 Verifier transcript (`print_insn_state()` and `print_verifier_state()` inside **`kernel/bpf/log.c`**). Figure 8.1 splits a real transcript line at the semicolon `;`.
 
 ::: {.book-figure}
 ![](../assets/ch08-log-line-anatomy.svg)
 
-[Figure 8.1 — Anatomy of a `log_level = 2` Verifier line (`kernel/bpf/log.c`): disassembled bytecode on the left of `;`, and only the registers or stack slots changed by that instruction on the right.]{.figure-caption}
+[Figure 8.1 — Anatomy of a Linux 6.18 `log_level = 2` Verifier line (`kernel/bpf/log.c`): disassembled bytecode on the left of `;`, and the registers and stack slots read or updated (“scratched”) by that instruction on the right.]{.figure-caption}
 :::
 
 Every transcript follows four simple rules:
 
-1. **Full state checkpoints (`0: R1=ctx() R10=fp0`)**: At instruction `0` (and whenever execution jumps to a branch target), the Verifier prints a full snapshot listing every initialized register and stack slot. Unwritten registers (`NOT_INIT`) are omitted so the line stays short.
-2. **Disassembly on the left, changed state on the right (`;`)**: As the Verifier steps through an instruction, the left side of the semicolon `;` prints the slot number, opcode byte in hex, and assembly text (from `kernel/bpf/disasm.c`, just like our Chapter 5 disassembler!). The right side of `;` prints **only the registers or stack slots modified by that instruction**.
+1. **Preamble & full state checkpoints (`0: R1=ctx() R10=fp0`)**: At `log_level = 2`, Linux 6.x first prints a per-instruction liveness table (`func#0 @0` / `Live regs before insn:`), followed by a full state checkpoint at instruction `0` (and at jump targets). Unwritten registers (`NOT_INIT`) are omitted so checkpoints stay compact.
+2. **Disassembly on the left, touched (“scratched”) state on the right (`;`)**: As the Verifier simulates an instruction, the left side of `;` prints the slot number, opcode byte in hex, and assembly text (`kernel/bpf/disasm.c`). The right side of `;` prints **every register and stack slot marked “scratched” (read or written) by that instruction** (`reg_scratched()` and `stack_slot_scratched()` in `kernel/bpf/log.c`)—which is why a stack *load* like `r2 = *(u32 *)(r10 -4)` prints `R2=...`, `R10=fp0`, *and* `fp-8=mmmm????` on the right even though `R10` and `fp-8` did not change!
 3. **Typed pointers vs. plain numbers (`scalar`)**:
-   * **Typed pointers** tell you *which kernel object* a register points to—never a raw hardware memory address. For example, `ctx()` means `PTR_TO_CTX` at offset `0` (our input context), and `fp0` means `PTR_TO_STACK` at offset `0` (our frame pointer `R10`).
-   * **Exact constants** print as plain integers, such as `R1=3` or `R1=P2`. That capital **`P`** stands for **precise**: the Verifier marks a number `P` when a conditional jump (like `if r1 != 0`) depends on its exact value.
-   * **Ranged numbers (`scalar(...)`)** appear when a register holds an ordinary number (**scalar**, meaning a plain number rather than a memory pointer) whose exact value is not a single constant—for example, `R2=scalar(smin=0,smax=umax=0xffffffff,var_off=(0x0; 0xffffffff))`, showing its minimum and maximum bounds plus which bits are known (`var_off`, short for *variable offset*, which we will build in Part V).
-4. **8-character stack byte maps (`fp-8=mmmm????`)**:
-   * Recall from Chapter 3 that our 512-byte stack grows downward from `R10` (`fp0`) in sixty-four 8-byte slots: `fp-8`, `fp-16`, all the way down to `fp-512`.
-   * Whenever a stack slot has been touched, `kernel/bpf/log.c` prints **8 characters**—one character for each byte from highest address (`fp-1` on the left) down to lowest address (`fp-8` on the right), using `slot_type_char[]`:
-     * **`?` (`STACK_INVALID`)**: Unwritten byte—illegal to read!
-     * **`m` (`STACK_MISC`)**: Initialized plain data byte (safe to read as a number, though the Verifier does not track which exact number is inside).
+   * **Typed pointers** name *which kernel object* a register points to—never an unchecked hardware address. For example, `ctx()` means `PTR_TO_CTX` at offset `0`, and `fp0` means `PTR_TO_STACK` at offset `0` (our frame pointer `R10`).
+   * **Exact constants** print as integers, such as `R1=3` or `R1=P1`. That capital **`P`** stands for **precise**: during precision backtracking (`mark_precise` lines at `log_level = 2`), the Verifier tags a scalar `P` when a conditional branch or pointer offset depends on its exact value.
+   * **Ranged numbers (`scalar(...)`)** appear when a register holds an ordinary number (**scalar**, meaning a plain number rather than a memory pointer) whose exact value is only known within bounds—for example, `R2=scalar(smin=0,smax=umax=0xffffffff,var_off=(0x0; 0xffffffff))`.
+4. **8-character stack byte maps (`fp-8=mmmm????` vs. `fp-8=10`)**:
+   * Recall from Chapter 3 that our 512-byte stack grows downward from `R10` (`fp0`) in sixty-four 8-byte slots: `fp-8`, `fp-16`, down to `fp-512`.
+   * Whenever a stack slot is printed, `kernel/bpf/log.c` shows **8 characters** from highest address (`fp-1` on the left) to lowest address (`fp-8` on the right) via `slot_type_char[]` (or prints the exact spilled value when all 8 bytes hold a `STACK_SPILL`):
+     * **`?` (`STACK_INVALID`)**: Unwritten byte. Under strict unprivileged `CAP_BPF` alone, reading a `?` byte is rejected (`invalid read from stack`); note that running under **`sudo` grants `CAP_PERFMON`**, which sets `allow_uninit_stack = true` and `allow_ptr_leaks = true` inside `verifier.c`, relaxing uninitialized stack reads and `R0` pointer-leak checks for privileged tracing tools!
+     * **`m` (`STACK_MISC`)**: Initialized plain data byte (safe to read as an arbitrary byte, without exact constant tracking).
      * **`0` (`STACK_ZERO`)**: Known zero byte.
-     * **`r` or printed value (`STACK_SPILL`)**: An 8-byte aligned **spilled** register saved temporarily onto the stack with its exact type and bounds preserved!
+     * **`r` or printed value (`STACK_SPILL`, e.g. `fp-8=10`)**: A full 8-byte aligned **spilled** register saved onto the stack with its exact type, precision, and bounds preserved!
 
 ::: {.book-figure}
 ![](../assets/ch08-stack-byte-map.svg)
@@ -70,14 +69,21 @@ If you read older blog posts from Linux 5.x, you may see lines like `R1_w=inv3` 
 
 ---
 
-## 8.2 Five Small Conversations (`verifier_conversations.c`)
+## 8.2 Six Small Conversations (`verifier_conversations.c`)
 
-Now let’s put those four rules to work! Inside `code/ch08/verifier_conversations.c` (which simply includes `"raw_bpf.h"`), we build five tiny programs: four programs with a single deliberate mistake each, and a fifth program that runs a valid 3-step loop and uses the stack:
+Now let’s put those four rules to work! Inside `code/ch08/verifier_conversations.c`, we build **six tiny programs**—checking `expect_accept`, the exact rejection or state marker in `log_buf`, and the Ring 0 return value (`R0 == 30`) so any mismatch exits non-zero:
 
-```{.c snippet="code/ch08/verifier_conversations.c" region="five-verifier-cases" location="code/ch08/verifier_conversations.c · main()" note="Four targeted safety violations (Cases 1–4) plus one approved bounded loop with stack tracking (Case 5)"}
+```{.c snippet="code/ch08/verifier_conversations.c" region="five-verifier-cases" location="code/ch08/verifier_conversations.c · main()" note="Four targeted safety violations (Cases 1–4) plus two bounded loops contrasting 4-byte STACK_MISC vs. 8-byte STACK_SPILL (Cases 5–6)"}
 ```
 
-Compile and inspect all five disassemblies without privileges via `make -C code/ch08 run`, then run `sudo ./code/ch08/verifier_conversations` to watch Ring 0 examine each case at `log_level = 2`. Let’s walk through all five transcripts one by one.
+Compile and inspect all six disassemblies without privileges via `make -C code/ch08 run`, then run `sudo ./code/ch08/verifier_conversations` on Linux 6.18. *(In the transcripts below, we excerpt the instruction-walk lines from Linux 6.18 `sudo` `log_level = 2` output, omitting the `func#0` liveness header and verbose `mark_precise` / `SCC` backtracking lines for readability—your terminal prints the complete raw log!)*
+
+::: {.aside}
+**Three instruction counts never to confuse**  
+1. **Program length** (`insn_cnt`): how many 8-byte slots you passed to `BPF_PROG_LOAD` (e.g., `8` slots in Case 5).  
+2. **Verification work** (`processed N insns`, limit `1,000,000`): how many abstract steps the Verifier simulated across branches and loop iterations (`16` in Case 5).  
+3. **Runtime instructions executed**: how many instructions actually run per packet inside Ring 0!
+:::
 
 ### Conversation 1: Reading an unwritten register (`R2 !read_ok`)
 
@@ -119,68 +125,73 @@ invalid write to stack R10 off=-520 size=8
 
 Inside `check_stack_access_within_bounds()`, valid stack offsets must stay strictly inside **`[-512, -1]`** (`-MAX_BPF_STACK` up to `-1`). Writing 8 bytes at `off = -520` touches bytes `-520..-513`, outside our stack frame, so the Verifier blocks it before a single byte of adjacent kernel stack memory can be harmed.
 
-::: {.aside}
-**Why `sudo` (`CAP_PERFMON`) relaxes two rules**  
-When you run `sudo`, your process holds both `CAP_BPF` and `CAP_PERFMON` (kernel profiling privilege). In `verifier.c`, `CAP_PERFMON` sets `allow_ptr_leaks = true` and `allow_uninit_stack = true`, allowing diagnostic tools to return kernel addresses in `R0` or read uninitialized `?` stack bytes. A process holding *only* `CAP_BPF` (without `CAP_PERFMON`) gets rejected with `R0 leaks addr` or `invalid read from stack`!
-:::
-
 ### Conversation 4: A loop that never moves (`infinite loop detected`)
 
-Suppose we try to write a 3-step countdown loop (`r1 = 3; r0 = 0; ...`), but we accidentally forget the `r1 -= 1` instruction before `if r1 != 0 goto pc-1`:
+Suppose we try to write a 3-step countdown loop (`r1 = 3; r0 = 0; ...`), but we accidentally forget the `r1 -= 1` instruction before `if r1 != 0 goto pc-1`. Here is the excerpted Linux 6.18 transcript:
 
 ```text
 0: R1=ctx() R10=fp0
 0: (b7) r1 = 3                        ; R1=3
 1: (b7) r0 = 0                        ; R0=0
 2: (55) if r1 != 0x0 goto pc-1
+... [mark_precise & SCC back-edge checks omitted] ...
 infinite loop detected at insn 2
 cur state: R0=0 R1=3 R10=fp0
-old state: R0=0 R1=3 R10=fp0
+old state: R0=0 R1=P3 R10=fp0
+processed 9 insns (limit 1000000) ...
 ```
 
-Look how clean that diagnosis is! Because slot `2` is the target of a jump (`2 + 1 - 1 = 2`), the Verifier saves a state checkpoint on its first visit (`old state: R0=0 R1=3 R10=fp0`). When `if r1 != 0` jumps back to slot `2`, the Verifier compares the new state (`cur state`) against `old state`. Every single register matches (`R0=0`, `R1=3`, `R10=fp0`)! If a deterministic CPU returns to the exact same instruction with the exact same state, it will repeat forever—so `is_state_visited()` stops after just 4 instructions and reports **`infinite loop detected at insn 2`**.
+Look how clear that diagnosis is! Because slot `2` jumps back to itself (`2 + 1 - 1 = 2`), the Verifier records a checkpoint (`old state: R0=0 R1=P3 R10=fp0`, marking `R1` precise `P3` because the branch `if r1 != 0` depends on `R1`). When execution returns to slot `2` with the exact same values (`cur state: R0=0 R1=3 R10=fp0`), a deterministic CPU will repeat forever—so `is_state_visited()` aborts with **`infinite loop detected at insn 2`** (after `processed 9 insns` on Linux 6.18).
 
-### Conversation 5: Busting the “eBPF forbids loops” myth (`APPROVED`, `R0 = 30`!)
+### Conversations 5 & 6: Bounded loops & static vs. runtime stack knowledge!
 
-If you search the web for eBPF tutorials, you will still find older articles claiming *"eBPF forbids all backward jumps and loops."* That rule was true in early eBPF (Linux 3.18–5.2), when `check_cfg()` rejected every backward jump edge. **Since Linux 5.3 (2019), bounded loops are completely legal!** As long as the Verifier can prove your loop finishes within its **1,000,000-instruction verification budget**, backward jumps work normally.
+Older articles from Linux 3.18–5.2 often claim *"eBPF forbids all backward jumps and loops."* **Since Linux 5.3 (2019), bounded loops are completely legal**—as long as the Verifier can prove termination within its **`1,000,000`-instruction load-time verification budget**.
 
-Figure 8.3 contrasts why Conversation 4 was rejected after one backward jump while Conversation 5 walks cleanly to `exit`.
+Figure 8.3 schematically contrasts why Conversation 4 was rejected while Conversations 5 and 6 walk cleanly to `exit`.
 
 ::: {.book-figure}
 ![](../assets/ch08-loop-states.svg)
 
-[Figure 8.3 — Loop verification in action: Case 4 returns to slot `2` with the exact same register state (`R1 = 3`) and stops immediately, whereas Case 5 decreases `R1` on each pass (`3` → `P2` → `P1` → `P0`) and exits cleanly after 18 simulated instructions.]{.figure-caption}
+[Figure 8.3 — Schematic loop-verification trace: Case 4 returns to slot `2` with an unchanged state (`R1 = 3`) and is rejected, whereas Cases 5 and 6 decrease `R1` on each pass (`3` → `2` → `1` → `0`) and exit cleanly (`processed 16 insns` on Linux 6.18).]{.figure-caption}
 :::
 
-Watch our 8-instruction `case5_bounded_loop` prove both stack-byte tracking and 3-step loop termination in one transcript:
+Now compare **Case 5** (4-byte `BPF_W` write at `r10 - 4`) against **Case 6** (8-byte aligned `BPF_DW` spill at `r10 - 8`). Both programs compute `10 + 10 + 10` and both return **`R0 = 30` at runtime**—yet look at what the Verifier knows *statically* in each excerpted Linux 6.18 transcript!
+
+First, **Case 5 (`*(u32 *)(r10 - 4) = 10`, sub-register stack data)**:
 
 ```text
 0: R1=ctx() R10=fp0
 0: (b7) r1 = 3                        ; R1=3
 1: (b7) r0 = 0                        ; R0=0
 2: (62) *(u32 *)(r10 -4) = 10         ; R10=fp0 fp-8=mmmm????
-3: (61) r2 = *(u32 *)(r10 -4)         ; R2=scalar(smin=0,smax=umax=0xffffffff,var_off=(0x0; 0xffffffff)) R10=fp0
-4: (0f) r0 += r2                      ; R0=scalar(smin=0,smax=umax=0xffffffff,var_off=(0x0; 0xffffffff))
+3: (61) r2 = *(u32 *)(r10 -4)         ; R2=scalar(smin=0,smax=umax=0xffffffff,var_off=(0x0; 0xffffffff)) R10=fp0 fp-8=mmmm????
+4: (0f) r0 += r2                      ; R0=scalar(smin=0,smax=umax=0xffffffff,var_off=(0x0; 0xffffffff)) R2=scalar(...)
 5: (17) r1 -= 1                       ; R1=2
-6: (55) if r1 != 0x0 goto pc-4        ; R1=P2
-3: (61) r2 = *(u32 *)(r10 -4)         ; R2=scalar(...)
-4: (0f) r0 += r2                      ; R0=scalar(...)
-5: (17) r1 -= 1                       ; R1=P1
-6: (55) if r1 != 0x0 goto pc-4        ; R1=P1
-3: (61) r2 = *(u32 *)(r10 -4)         ; R2=scalar(...)
-4: (0f) r0 += r2                      ; R0=scalar(...)
-5: (17) r1 -= 1                       ; R1=P0
 6: (55) if r1 != 0x0 goto pc-4
+... [pass 2: R1=1; pass 3: R1=0; mark_precise lines omitted] ...
 7: (95) exit
-processed 18 insns (limit 1000000) max_states_per_insn 0 total_states 1 peak_states 1 mark_read 1
+processed 16 insns (limit 1000000) max_states_per_insn 0 total_states 1 peak_states 1 mark_read 0
 ```
 
-Look closely at three key details inside that real kernel transcript:
+Now look at **Case 6 (`*(u64 *)(r10 - 8) = 10`, 8-byte aligned `STACK_SPILL`)**:
 
-1. **`fp-8=mmmm????` at slot `2`**: Writing a 4-byte integer (`u32`) at `r10 - 4` initializes bytes `fp-1, fp-2, fp-3, fp-4` to **`m`** (`STACK_MISC`), while leaving bytes `fp-5..fp-8` untouched as **`?`** (`STACK_INVALID`).
-2. **`R2=scalar(..., umax=0xffffffff)` at slot `3`**: Because `r10 - 4` is *not* 8-byte aligned, the Verifier tracked those four bytes as generic initialized data (`m`) rather than a full register spill (`r`). When slot `3` reads those four `m` bytes back into `R2`, the Verifier knows the read is 100% memory-safe and fits in 32 unsigned bits (`0 .. 0xffffffff`), even without tracking the constant `10`!
-3. **Countdown `R1=3` → `R1=P2` → `R1=P1` → `R1=P0`**: Unlike Case 4, `R1` decreases on every pass. On the third pass, `R1` reaches `P0`, `if r1 != 0` falls through to `7: exit`, the Verifier approves the program after processing just **18 instructions** (out of its `1,000,000` limit!), and `BPF_PROG_TEST_RUN` executes it in Ring 0 to print:
-   `Result : APPROVED! (fd=3) -> Executed in Ring 0, R0 = 30`!
+```text
+0: R1=ctx() R10=fp0
+0: (b7) r1 = 3                        ; R1=3
+1: (b7) r0 = 0                        ; R0=0
+2: (7a) *(u64 *)(r10 -8) = 10         ; R10=fp0 fp-8=10
+3: (79) r2 = *(u64 *)(r10 -8)         ; R2=10 R10=fp0 fp-8=10
+4: (0f) r0 += r2                      ; R0=10 R2=10
+... [pass 2: R0=20, R1=1; pass 3: R0=30, R1=0] ...
+7: (95) exit
+processed 16 insns (limit 1000000) max_states_per_insn 0 total_states 1 peak_states 1 mark_read 0
+```
+
+Compare those two transcripts line by line—this distinction will save you hours when debugging real eBPF programs:
+
+1. **Runtime truth vs. Verifier knowledge**: At runtime inside Ring 0, *both* Case 5 and Case 6 return **`R0 = 30`**.
+2. **Why Case 5 forgot `10` (`fp-8=mmmm????`)**: Writing 4 bytes (`u32`) at `r10 - 4` marks bytes `fp-1..fp-4` as generic initialized data **`m`** (`STACK_MISC`), leaving `fp-5..fp-8` as **`?`**. When slot `3` loads those four `m` bytes back, the Verifier proves the read is memory-safe and fits in `[0, 0xffffffff]`, without remembering the exact constant `10`!
+3. **Why Case 6 remembered `10` (`fp-8=10` → `R0=30`)**: Writing all 8 aligned bytes (`u64`) at `r10 - 8` triggers a full **`STACK_SPILL`**, preserving the exact constant `10` on the stack (`fp-8=10`) so the Verifier statically tracks `R0 = 10 → 20 → 30`!
 
 ::: {.kernel-mirror}
 [Kernel Mirror · `kernel/bpf/log.c` & `kernel/bpf/verifier.c`]{.kernel-mirror-title}
@@ -198,9 +209,9 @@ When you open Linux 6.x to trace how our five transcripts were generated, jump s
 ::: {.challenges-box}
 ## Challenges
 
-1. **Upgrade `mmmm????` into an exact constant spill!**: In `case5_bounded_loop` inside `code/ch08/verifier_conversations.c`, change slot `2` and slot `3` from 4-byte `BPF_W` at offset `-4` to 8-byte aligned `BPF_DW` at offset `-8` (`BPF_ST_MEM(BPF_DW, BPF_REG_10, -8, 10)` and `BPF_LDX_MEM(BPF_DW, BPF_REG_2, BPF_REG_10, -8)`). Recompile and run `sudo ./code/ch08/verifier_conversations`. What does `fp-8=...` print now instead of `mmmm????`, and does the Verifier now know `R2=10` and `R0=30` statically?
+1. **Partially overwrite an 8-byte stack spill**: In `case6_aligned_spill`, insert `BPF_ST_MEM(BPF_W, BPF_REG_10, -4, 99)` right after `*(u64 *)(r10 - 8) = 10` (remembering to adjust the backward jump offset from `-4` to `-5`!). What happens to `fp-8=10` in the `log_level = 2` transcript when half of an 8-byte spill is overwritten by a 4-byte store?
 2. **Try modifying read-only `R10`**: Add a tiny two-instruction test program `BPF_ALU64_IMM(BPF_ADD, BPF_REG_10, -8), BPF_EXIT_INSN()` (like a normal CPU adjusting its stack pointer `rsp -= 8`). What exact message does `check_reg_arg()` print?
-3. **Hit the 1,000,000-instruction verification limit**: In `case5_bounded_loop`, change the loop counter in slot `0` from `3` to `300000` (`300,000` iterations × 4 loop instructions = `1,200,000` simulated instructions!). Pass `log_level = 1` (or enlarge `log_buf`) and run under `sudo`. Notice that even though a 300,000-step countdown loop *does* terminate, the Verifier still rejects it once `insn_processed` crosses `1,000,000` (`BPF_COMPLEXITY_LIMIT_INSNS`)!
+3. **Hit the `1,000,000`-instruction budget (`ENOSPC` vs. `E2BIG`!)**: In `case5_bounded_loop`, change the loop counter in slot `0` from `3` to **`300000`** (`300,000` passes × 4 loop instructions > `1,000,000` simulated steps!). First run with `log_level = 1` and our 16 KB `log_buf`: notice `sys_bpf()` returns **`errno = ENOSPC`** (*No space left on device*) because the log text overflowed 16 KB (`bpf_vlog_finalize()` in `kernel/bpf/log.c:294` reports `-ENOSPC` whenever `log->len_max > log->len_total`, though the tail of `log_buf` still shows `BPF program is too large. Processed 1000001 insn`)! Now pass `log_level = 0, NULL, 0` (disabling logging) and re-run: confirm `errno` switches cleanly to **`E2BIG`**! *(Tip: in Linux 6.x, `attr.log_true_size` tells User Space the exact buffer length needed for an untruncated retry.)*
 :::
 
 ::: {.design-note}
@@ -237,7 +248,7 @@ Imagine you write a completely safe C check on a packet offset `len`:
 
 Closing the gap between what programmers mean and what the Verifier can prove—or explain—is an active research topic across PL and systems conferences:
 
-* **Human-readable Verifier diagnostics (*PrettyVerifier*, CAV ’24)**: Because `kernel/bpf/log.c` prints *what* failed at the final bytecode instruction (`R1 invalid mem access`) rather than *why* a bounds proof was lost 30 lines earlier, researchers built **PrettyVerifier**, which analyzes Verifier rejection logs alongside BTF source-line metadata to point straight to the root-cause C statement and suggest concrete fixes in plain English.
+* **Human-readable Verifier diagnostics (*Pretty Verifier*, Politecnico di Torino)**: Because `kernel/bpf/log.c` prints *what* failed at the final bytecode instruction (`R1 invalid mem access`) rather than *why* a bounds proof was lost 30 lines earlier, researchers at Politecnico di Torino (`netgroup-polito`) built [**Pretty Verifier**](https://iris.polito.it/handle/11583/3014664), which correlates Verifier rejection logs with compiled `.o` debug symbols and original C source lines to point straight to the root-cause C statement and suggest concrete fixes.
 * **Richer abstract domains (*PREVAIL*, PLDI ’19)**: While Linux’s Verifier tracks individual register intervals (`[umin, umax]`) plus equality IDs, research verifiers like **PREVAIL** (now used by eBPF-for-Windows!) use *relational zone domains* that directly remember inequalities *between* pairs of variables (such as `R1 - R2 <= 16`), accepting safe programs without requiring tricky compiler workarounds.
 
 ---

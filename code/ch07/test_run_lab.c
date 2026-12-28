@@ -1,11 +1,12 @@
 // code/ch07/test_run_lab.c
 // Chapter 7: Unit-testing and benchmarking a hand-crafted 14-instruction XDP packet
 // inspector & rewriter inside Ring 0 using BPF_PROG_TEST_RUN.
-// Without sudo: prints our program's full assembly listing and test packet bytes.
-// With sudo: loads into Ring 0, tests XDP_DROP vs XDP_PASS + in-place packet edit,
-// and measures average nanosecond execution time across 100,000 in-kernel runs.
+// Without sudo: prints our program's full assembly listing (`SKIP` live run).
+// With sudo: verifies a 4-length boundary matrix (14B, 15B, 16B, 18B) plus
+// 100,000-iteration cumulative in-place editing (`0x30`) and timing.
 #define _GNU_SOURCE
 #include "raw_bpf.h"
+#include <stdbool.h>
 #include <stdio.h>
 
 static const char *xdp_action_name(uint32_t act) {
@@ -98,52 +99,89 @@ int main(void) {
                                     "ch07_xdp_edit",
                                     1, log_buf, sizeof(log_buf));
     if (prog_fd < 0) {
-        printf("\n[2] Loading into Ring 0 skipped (%s).\n", strerror(errno));
         if (errno == EPERM) {
-            printf("    -> Hint: run `sudo ./code/ch07/test_run_lab` to execute the "
-                   "unit tests and 100,000-run benchmark in Ring 0!\n");
-        } else if (log_buf[0] != '\0') {
-            printf("\n--- Verifier Log ---\n%s--------------------\n", log_buf);
+            printf("\n[2] Loading into Ring 0: SKIP (%s; requires CAP_BPF + CAP_NET_ADMIN).\n",
+                   strerror(errno));
+            printf("    -> Run `sudo ./code/ch07/test_run_lab` to execute the "
+                   "boundary tests and 100,000-run benchmark in Ring 0.\n");
+            return 0;
         }
-        return 0;
+        fprintf(stderr, "\n[2] [FAIL] BPF_PROG_LOAD failed: %s (errno=%d)\n",
+                strerror(errno), errno);
+        if (log_buf[0] != '\0') {
+            fprintf(stderr, "--- Verifier Log ---\n%s--------------------\n", log_buf);
+        }
+        return 1;
     }
 
     //> snippet: unit-tests-and-bench
-    /* Test A: Too-short 14-byte packet (Ethernet header only, 0 payload bytes). */
-    uint8_t short_pkt[14] = {0};
-    uint8_t out_buf[64]   = {0};
-    uint32_t out_len = sizeof(out_buf), retval = 0, duration_ns = 0;
+    /* Boundary test matrix across 14B, 15B, 16B, and 18B inputs (`repeat = 1`). */
+    const struct {
+        uint32_t len;
+        uint32_t expect_verdict;
+        bool     has_byte14;
+        uint8_t  expect_byte14;
+    } tests[] = {
+        { 14, XDP_DROP, false, 0x00 }, /* header only: < 16 -> DROP           */
+        { 15, XDP_DROP, true,  0x10 }, /* 1B short   : < 16 -> DROP, unedited */
+        { 16, XDP_PASS, true,  0x35 }, /* exact bound: ==16 -> PASS, 0x10+0x25*/
+        { 18, XDP_PASS, true,  0x35 }, /* extra bytes: > 16 -> PASS, 0x10+0x25*/
+    };
 
-    if (raw_bpf_prog_test_run(prog_fd, short_pkt, sizeof(short_pkt),
-                              out_buf, &out_len, 1, &retval, &duration_ns) == 0) {
-        printf("\n[2] Test A — Short 14-byte packet (< 16 bytes required):\n");
-        printf("    verdict = %s\n", xdp_action_name(retval));
+    printf("\n[2] Single-Run Boundary Matrix (`repeat = 1`, checking verdict, length & bytes):\n");
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        uint8_t pkt_in[18] = {0};
+        if (tests[i].len > 14) pkt_in[14] = 0x10;
+        if (tests[i].len > 15) pkt_in[15] = 0x25;
+
+        uint8_t out_buf[64] = {0};
+        uint32_t out_len = sizeof(out_buf), retval = 0, duration_ns = 0;
+        if (raw_bpf_prog_test_run(prog_fd, pkt_in, tests[i].len,
+                                  out_buf, &out_len, 1, &retval, &duration_ns) < 0) {
+            fprintf(stderr, "    [FAIL] test_run(%uB) failed: %s\n",
+                    tests[i].len, strerror(errno));
+            close(prog_fd);
+            return 1;
+        }
+        bool byte_ok = !tests[i].has_byte14 || (out_buf[14] == tests[i].expect_byte14);
+        if (retval != tests[i].expect_verdict || out_len != tests[i].len || !byte_ok) {
+            fprintf(stderr,
+                    "    [FAIL] %uB mismatch: verdict=%u (exp %u) out_len=%u out[14]=0x%02x\n",
+                    tests[i].len, retval, tests[i].expect_verdict, out_len, out_buf[14]);
+            close(prog_fd);
+            return 1;
+        }
+        if (tests[i].has_byte14) {
+            printf("    %2uB input -> %-12s | out_len=%2u | out[14]=0x%02x  [PASS]\n",
+                   tests[i].len, xdp_action_name(retval), out_len, out_buf[14]);
+        } else {
+            printf("    %2uB input -> %-12s | out_len=%2u | (no payload)  [PASS]\n",
+                   tests[i].len, xdp_action_name(retval), out_len);
+        }
     }
 
-    /* Test B: Valid 18-byte packet (14B Ethernet header + payload 0x10, 0x25, ...). */
-    uint8_t valid_pkt[18] = {0};
-    valid_pkt[14] = 0x10;
-    valid_pkt[15] = 0x25;
-    out_len = sizeof(out_buf);
-
-    if (raw_bpf_prog_test_run(prog_fd, valid_pkt, sizeof(valid_pkt),
-                              out_buf, &out_len, 1, &retval, &duration_ns) == 0) {
-        printf("\n[3] Test B — Valid 18-byte packet (pkt[14]=0x%02x, pkt[15]=0x%02x):\n",
-               valid_pkt[14], valid_pkt[15]);
-        printf("    verdict = %s\n", xdp_action_name(retval));
-        printf("    returned pkt_out[14] = 0x%02x (0x10 + 0x25 modified inside Ring 0!)\n",
-               out_buf[14]);
-    }
-
-    /* Benchmark: Run 100,000 times inside Ring 0 in a single system call! */
-    out_len = sizeof(out_buf);
+    /* Benchmark: Run 100,000 times in one syscall on the same in-kernel xdp_buff! */
+    uint8_t bench_pkt[18] = {0};
+    bench_pkt[14] = 0x10;
+    bench_pkt[15] = 0x25;
+    uint8_t bench_out[64] = {0};
+    uint32_t out_len = sizeof(bench_out), retval = 0, duration_ns = 0;
     uint32_t repeats = 100000;
-    if (raw_bpf_prog_test_run(prog_fd, valid_pkt, sizeof(valid_pkt),
-                              out_buf, &out_len, repeats, &retval, &duration_ns) == 0) {
-        printf("\n[4] Ring 0 Micro-Benchmark (%u back-to-back runs in one syscall):\n",
-               repeats);
-        printf("    average duration = %u ns per execution!\n", duration_ns);
+    uint8_t expect_cum = (uint8_t)((0x10U + repeats * 0x25U) & 0xffU); /* 0x30 */
+
+    if (raw_bpf_prog_test_run(prog_fd, bench_pkt, sizeof(bench_pkt),
+                              bench_out, &out_len, repeats, &retval, &duration_ns) < 0 ||
+        retval != XDP_PASS || out_len != sizeof(bench_pkt) ||
+        bench_out[14] != expect_cum) {
+        fprintf(stderr, "\n[3] [FAIL] 100k benchmark run failed or unexpected output\n");
+        close(prog_fd);
+        return 1;
     }
+
+    printf("\n[3] Ring 0 Micro-Benchmark (%u runs reusing one kernel xdp_buff):\n", repeats);
+    printf("    PASS — mean loop duration = %u ns/run | cumulative out[14] = 0x%02x "
+           "((0x10 + %u * 0x25) mod 256)\n",
+           duration_ns, bench_out[14], repeats);
     //< snippet: unit-tests-and-bench
 
     close(prog_fd);

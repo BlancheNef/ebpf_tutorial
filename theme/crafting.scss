@@ -27,8 +27,14 @@ $font-family-monospace: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, C
 
 $font-family-base: $font-family-serif;
 $headings-font-family: $font-family-sans-serif;
-$font-size-root: 16px;
-$line-height-base: 1.66;
+$font-size-root: 18.5px;
+$line-height-base: 1.55;
+
+// Quarto switches to inline notes below md and a collapsible sidebar below lg.
+$grid-breakpoints: (
+  xs: 0, sm: 576px, md: 992px, lg: 1345px, xl: 1440px, xxl: 1600px
+);
+$grid-page-gutter: 1rem;
 
 $code-bg: #f1f5f9;
 $code-color: #1e293b;
@@ -39,16 +45,30 @@ $code-color: #1e293b;
 // 1. Root Optical Scale, Page Chrome & Sidebar Navigation
 // ============================================================================
 
-// Explicitly override Quarto's default `:root { font-size: 11pt }` (~14.67px).
-// 21.5px root (~1.47x of 11pt) delivers comfortable reading at 100% browser zoom
-// on 27" QHD/HiDPI displays, compensating for Linux Libertine O's compact x-height.
+// Keep the type scale independent of Quarto's default root size.
 html:root {
-  font-size: 21.5px;
+  font-size: $font-size-root;
 }
 
 @media (max-width: 767.98px) {
   html:root {
-    font-size: 17.5px;
+    font-size: 17px;
+  }
+}
+
+@include media-breakpoint-down(md) {
+  // Limit line length when both side columns move out of the grid.
+  #quarto-content {
+    width: 100%;
+    max-width: 42rem;
+    margin-inline: auto;
+  }
+}
+
+@include media-breakpoint-down(lg) {
+  // Leave room for the toolbar when opening a section link directly.
+  main.content section[id] {
+    scroll-margin-top: 2.6rem;
   }
 }
 
@@ -71,7 +91,7 @@ body {
 
 #quarto-sidebar {
   border-right: 1px solid $border-subtle;
-  padding-right: 0.9rem;
+  padding-right: 0.25rem;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -230,9 +250,8 @@ body {
   display: inline;
   font-family: $font-family-monospace;
   font-size: 0.82em;
-  padding: 0.04em 0.24em;
-  border-radius: 3px;
-  background-color: rgba(15, 23, 42, 0.055);
+  padding: 0;
+  background: none;
   color: inherit;
   white-space: normal;
   word-break: normal;
@@ -244,8 +263,8 @@ body {
 
 main.content {
   font-family: $font-family-serif;
-  font-size: 1.3rem; // ~20.8px: comfortable optical size for Linux Libertine O's compact x-height
-  line-height: 1.68;
+  font-size: 1.2rem;
+  line-height: 1.55;
   color: $body-color;
 }
 
@@ -257,23 +276,25 @@ main.content section > p {
   margin-bottom: 1.05em;
 }
 
-// Calm, borderless inline code pills that blend into Libertine prose
-// Uses `:not(pre) > code` so fenced code blocks inside list items stay untouched.
+// Let inline identifiers read as part of the sentence. Keep fenced code separate.
 main.content :not(pre) > code,
 .margin-aside :not(pre) > code {
   font-family: $font-family-monospace;
-  font-size: 0.81em;
+  font-size: 0.78em;
   font-weight: 400;
-  padding: 0.12em 0.34em;
-  border-radius: 4px;
-  background-color: $code-bg;
-  color: $code-color;
+  padding: 0 0.04em;
+  border-radius: 0;
+  background: none;
+  color: #465568;
   border: none;
   white-space: normal;
-  overflow-wrap: break-word;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
+  // Prefer semantic <wbr> hints and only split unbroken runs if necessary.
+  overflow-wrap: anywhere;
   font-feature-settings: "liga" 0, "calt" 0;
+}
+
+main.content a > code {
+  color: inherit;
 }
 
 // ============================================================================
@@ -284,6 +305,11 @@ main.content :not(pre) > code,
   margin-bottom: 2rem;
   padding-bottom: 1.1rem;
   border-bottom: 1px solid $border-subtle;
+}
+
+main.content :is(h1, h2, h3),
+.crafting-snippet-note {
+  text-wrap: balance;
 }
 
 #title-block-header .title {
@@ -394,7 +420,7 @@ div.aside p {
   color: #1e293b;
 }
 
-@media (max-width: 991.98px) {
+@include media-breakpoint-down(md) {
   .column-margin,
   div.aside {
     border-top: none;
@@ -456,12 +482,15 @@ div.aside p {
   background-color: $surface-code !important;
 }
 
+main.content pre.sourceCode {
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
 .crafting-snippet pre.sourceCode {
   margin: 0 !important;
   padding: 0.95rem 1.05rem !important;
   font-family: $font-family-monospace;
-  font-size: 0.92rem;
-  line-height: 1.58;
   background-color: transparent !important;
   font-feature-settings: "liga" 0, "calt" 0;
 }
@@ -629,7 +658,7 @@ main.content ol {
 
 main.content li {
   margin-bottom: 0.42rem;
-  line-height: 1.65;
+  line-height: 1.55;
 }
 
 main.content table {

@@ -42,12 +42,12 @@ Wait a second. Why does the kernel need `size`? Can’t the kernel just compute 
 
 Think about what happens over ten years of Linux releases. Back in Linux 3.18 (2014), `union bpf_attr` was only 48 bytes long. Over the years, kernel developers added new features—program names, BTF type IDs, cryptographic signatures—growing `union bpf_attr` to **168 bytes** in recent kernels!
 
-Passing `size` lets Linux handle **both** version mismatches cleanly (Gate 1 and Gate 2 in Figure 6.1):
+Passing `size` lets Linux handle **both** version mismatches cleanly (Figure 6.1):
 
 ::: {.book-figure}
-![](../assets/ebpf-sys-bpf-lifecycle.svg)
+![](../assets/ch06-bpf-attr-compat.svg)
 
-[Figure 6.1 — Inside `kernel/bpf/syscall.c`: the three entry checks inside `__sys_bpf()` (top) and how reference counting (`refcnt`) controls how long a `struct bpf_prog` lives in kernel RAM (bottom).]{.figure-caption}
+[Figure 6.1 — Forward and backward compatibility of `union bpf_attr` inside `__sys_bpf()` (`kernel/bpf/syscall.c`): an older binary’s smaller struct gets zero-extended, while a newer binary’s extra tail bytes are checked by `bpf_check_uarg_tail_zero()`.]{.figure-caption}
 :::
 
 * **Case 1: An old binary running on a newer kernel (*backward compatibility*)**.  
@@ -69,9 +69,9 @@ Best of all, inside `kernel/bpf/syscall.c`, `bpf_check_uarg_tail_zero()` runs on
 
 ---
 
-## 6.2 Gate 3: Linux Capabilities (`CAP_BPF` and Friends)
+## 6.2 Linux Capabilities (`CAP_BPF` and Friends)
 
-After checking `bpf_attr`’s size and copying it safely into kernel RAM, the kernel checks whether your process has permission to run the command (Gate 3 in Figure 6.1).
+After checking `bpf_attr`’s size and copying it safely into kernel RAM, the kernel checks whether your process has permission to run the command.
 
 In early Unix systems from the 1970s, permissions were all-or-nothing: either you were a normal user (`uid != 0`) with limited power, or you were the superuser **`root` (`uid == 0`)** who could do anything on the machine.
 
@@ -109,9 +109,15 @@ To create a file descriptor without a real disk file, `bpf_prog_load()` calls a 
 
 ### 6.3.2 Reference counting (`refcnt`): Why programs disappear on exit!
 
-Now look at the bottom half of Figure 6.1. This single rule explains one of the biggest surprises newcomers hit when writing raw eBPF tools:
+This single rule explains one of the biggest surprises newcomers hit when writing raw eBPF tools:
 
 **Every eBPF program and Map in kernel RAM carries an atomic integer counter called a *reference count* (`refcnt`), tracking how many handles currently point to it.**
+
+::: {.book-figure}
+![](../assets/ch06-fd-pin-refcnt.svg)
+
+[Figure 6.2 — Reference-counted lifetime of `struct bpf_prog` in Ring 0 RAM: open file descriptors, `/sys/fs/bpf` pins, and active `bpf_link` attachments each hold `+1` on `refcnt`; the kernel frees the object the instant `refcnt` drops to `0`.]{.figure-caption}
+:::
 
 Trace `refcnt` step by step:
 
@@ -128,7 +134,7 @@ Think about what happens if your program loads an eBPF object, does *not* attach
 
 How do real command-line tools (like `bpftool` or a startup script) load an eBPF program or Map, exit back to the terminal, and leave that object running in the kernel—or let a *second*, completely separate dashboard program open that same Map ten minutes later?
 
-Look at **Box 2** at the bottom center of Figure 6.1: **Pinning (`BPF_OBJ_PIN`)**.
+Look at the middle handle in Figure 6.2: **Pinning (`BPF_OBJ_PIN`)**.
 
 ::: {.aside}
 **Another playful hex magic number: `0xcafe4a11`**  
@@ -178,9 +184,9 @@ First run `make -C code/ch06 run` as an ordinary user:
 [3] Live FD & Pinning Demo skipped (needs CAP_BPF; run with `sudo`).
 ```
 
-Look how clean `[2]` is: even without `sudo`, our zero-padded future struct passed right through Gate 1 (`bpf_check_uarg_tail_zero`) and only stopped at Gate 3 (`EPERM`), whereas putting a single `0x01` byte in the unknown tail triggered `E2BIG` at Gate 1!
+Look how clean `[2]` is: even without `sudo`, our zero-padded future struct passed right through the tail-zero check (`bpf_check_uarg_tail_zero()`) and only stopped at the capability check (`EPERM`), whereas putting a single `0x01` byte in the unknown tail triggered `E2BIG` immediately!
 
-When you run `sudo ./code/ch06/explore_sys_bpf` (and after `sudo mount -t bpf bpf /sys/fs/bpf` if your system hasn’t mounted `bpffs` yet), Gates 1–3 open up: `[1]` shows `CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`, and `CAP_SYS_ADMIN` all set to `1`; `[3]` reveals `fd = 3 -> anon_inode:bpf-prog` alongside the exact x86-64 JIT code size; and `[4]` proves the program survives `close(prog_fd)` via its `/sys/fs/bpf` pin!
+When you run `sudo ./code/ch06/explore_sys_bpf` (and after `sudo mount -t bpf bpf /sys/fs/bpf` if your system hasn’t mounted `bpffs` yet), all entry checks open up: `[1]` shows `CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`, and `CAP_SYS_ADMIN` all set to `1`; `[3]` reveals `fd = 3 -> anon_inode:bpf-prog` alongside the exact x86-64 JIT code size; and `[4]` proves the program survives `close(prog_fd)` via its `/sys/fs/bpf` pin!
 
 ::: {.kernel-mirror}
 [Kernel Mirror · `kernel/bpf/syscall.c` & `kernel/bpf/inode.c`]{.kernel-mirror-title}
@@ -207,7 +213,7 @@ Here are the exact functions inside Linux 6.x that ran our experiment:
 
 ## Capabilities, `bpf_token`, and the Rise and Fall of Unprivileged eBPF
 
-Why did our ordinary user run hit `EPERM` at Gate 3—even for a harmless two-line `BPF_PROG_TYPE_SOCKET_FILTER` program that only returns `7`?
+Why did our ordinary user run hit `EPERM` at the capability check—even for a harmless two-line `BPF_PROG_TYPE_SOCKET_FILTER` program that only returns `7`?
 
 If you read Linux kernel mailing-list posts from 2015, that was **not** the original plan! Tracing why Linux changed its mind reveals a major lesson in operating-system security research.
 

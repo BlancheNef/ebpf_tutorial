@@ -26,6 +26,7 @@ book:
         - book/part2-raw-ebpf/08-first-conversations-with-the-verifier.qmd
         - book/part2-raw-ebpf/09-persistent-state-array-and-hash-maps.qmd
         - book/part2-raw-ebpf/10-calling-helpers-and-null-check-refinement.qmd
+        - book/part2-raw-ebpf/11-kernel-concurrency-101-contexts-per-cpu-and-rcu.qmd
     - part: "Backmatter"
       chapters:
         - book/appendix/a1-isa-quick-reference.qmd

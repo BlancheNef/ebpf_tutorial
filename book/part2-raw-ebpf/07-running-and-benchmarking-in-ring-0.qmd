@@ -83,6 +83,12 @@ Notice why we copied `R2` into `R4` before adding `16`:
 * We still want **`R2`** pointing at Byte `0` of the packet so we can read `*(u8 *)(r2 + 14)` and `*(u8 *)(r2 + 15)` cleanly on the very next lines!
 * Even though the `if` statement tested **`R4`** (`r4 > r3`), the Verifier remembers that `R4` came from `R2 + 16`. As soon as the program falls through instruction `4` (meaning `r2 + 16 <= data_end`), the Verifier automatically marks **`R2`** as having **16 verified safe bytes** (`r=16`, offsets `0` through `15`)!
 
+::: {.book-figure}
+![](../assets/ch07-xdp-bounds-proof.svg)
+
+[Figure 7.1 — Packet bounds proof on an 18-byte packet: once `r4 <= r3` holds (`r2 + 16 <= data_end`), the Verifier unlocks safe reads and writes across the 16-byte slice `[0..15]`, while bytes `16..17` remain unverified until checked.]{.figure-caption}
+:::
+
 ---
 
 ## 7.3 Writing a 14-Instruction Packet Rewriter
@@ -103,12 +109,12 @@ Trace how clean those 14 slots are:
 
 ## 7.4 How `BPF_PROG_TEST_RUN` Works Inside Ring 0
 
-Now let’s see how User Space drives this program and measures its speed. Figure 7.1 traces a single `BPF_PROG_TEST_RUN` call across the system-call border into `net/bpf/test_run.c`.
+Now let’s see how User Space drives this program and measures its speed. Figure 7.2 traces a single `BPF_PROG_TEST_RUN` call across the system-call border into `net/bpf/test_run.c`.
 
 ::: {.book-figure}
-![](../assets/ebpf-prog-test-run.svg)
+![](../assets/ch07-prog-test-run.svg)
 
-[Figure 7.1 — Inside `BPF_PROG_TEST_RUN`: User Space crosses into Ring 0 once, while `net/bpf/test_run.c` builds a real `struct xdp_buff`, runs the JIT-compiled code `repeat` times in a tight timed loop, and copies the edited packet and average nanosecond duration back out.]{.figure-caption}
+[Figure 7.2 — Inside `BPF_PROG_TEST_RUN`: User Space crosses into Ring 0 once, while `net/bpf/test_run.c` builds a real `struct xdp_buff`, runs the JIT-compiled code `repeat` times in a tight timed loop, and copies the edited packet and average nanosecond duration back out.]{.figure-caption}
 :::
 
 Let’s add a clean `raw_bpf_prog_test_run()` helper to `code/include/raw_bpf.h` so both this chapter and future chapters can run and time loaded programs in one call:
@@ -127,7 +133,7 @@ Why couldn’t we just call `sys_bpf()` 100,000 times inside a `for` loop in our
 
 Because crossing the hardware border from User Space (Ring 3) into Kernel Space (Ring 0) and back takes **several hundred nanoseconds** per system call—whereas a 14-instruction JIT-compiled eBPF program finishes in **about 5 to 20 nanoseconds**! A user-space loop would measure 97% system-call overhead and only 3% eBPF execution!
 
-By passing `repeat = 100000` to `BPF_PROG_TEST_RUN`, we cross the system-call border **only once** (Step B in Figure 7.1):
+By passing `repeat = 100000` to `BPF_PROG_TEST_RUN`, we cross the system-call border **only once** (Figure 7.2):
 
 1. Inside `net/bpf/test_run.c`, the kernel allocates a real `struct xdp_buff` and copies `data_in` into it.
 2. It records the kernel’s high-resolution nanosecond clock (`ktime_get_ns()`), pauses software network interrupts on the current CPU core (`local_bh_disable()`), and calls our native JIT-compiled function `100,000` times back to back.
@@ -214,7 +220,7 @@ However, if you plan to read or publish systems research on eBPF performance, th
 
 ### The “warm-cache” illusion
 
-Think about what happens inside your physical CPU chip during Step B of Figure 7.1 (`repeat = 100,000`):
+Think about what happens inside your physical CPU chip during the Ring 0 timing loop in Figure 7.2 (`repeat = 100,000`):
 
 1. **Hot L1 data cache**: Every modern CPU has a tiny, ultra-fast memory bank right next to the arithmetic units called the **L1 data cache** (typically 32 KB or 48 KB, taking ~1 nanosecond to read). On iteration 1 of `BPF_PROG_TEST_RUN`, the CPU loads our 18-byte `xdp_buff` into L1 cache. For the remaining **99,999 iterations**, that exact same 18-byte packet is *already sitting hot in L1 cache*!
 2. **Hot L1 instruction cache**: All ~60 bytes of our JIT-compiled machine code also sit permanently inside the CPU’s **L1 instruction cache**, with zero competition from the rest of Linux.

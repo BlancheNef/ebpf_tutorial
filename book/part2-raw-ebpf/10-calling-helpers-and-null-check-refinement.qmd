@@ -74,12 +74,12 @@ Inside `kernel/bpf/verifier.c`, `check_helper_call()` enforces that rule strictl
 
 Now suppose `call bpf_map_lookup_elem#1` returns into `R0`. What happens if we forget to check for `NULL` and immediately read `*(u64 *)(r0 + 0)`?
 
-Let’s test both Pitfall A (reading caller-saved `R4` after `call`) and Pitfall B (reading `*(u64 *)(r0 + 0)` without `if r0 == 0`) inside `code/ch10/helpers_and_null_refinement.c`. For Pitfall B we use a **Hash Map** named `xdp_stats`, because a Hash Map lookup can really fail:
+Let’s test both Pitfall A (reading caller-saved `R4` after `call`) and Pitfall B (reading `*(u64 *)(r0 + 0)` right after looking up key `0` in our Hash Map `xdp_stats`) inside `code/ch10/helpers_and_null_refinement.c`:
 
-```{.c snippet="code/ch10/helpers_and_null_refinement.c" region="helper-pitfalls" location="code/ch10/helpers_and_null_refinement.c · main()" note="Two classic helper mistakes caught statically: caller-saved clobbering and missing NULL check"}
+```{.c snippet="code/ch10/helpers_and_null_refinement.c" region="helper-pitfalls" location="code/ch10/helpers_and_null_refinement.c · main()" note="Two common helper mistakes caught statically: reading caller-saved R4 after call and missing the NULL check"}
 ```
 
-When you run `sudo ./code/ch10/helpers_and_null_refinement`, Pitfall A stops at slot `2` with **`R4 !read_ok`**, and Pitfall B prints this crystal-clear diagnosis at slot `6`:
+When you run `sudo ./code/ch10/helpers_and_null_refinement`, Pitfall A stops at slot `2` with **`R4 !read_ok`**, and Pitfall B prints this rejection at slot `6`:
 
 ```text
 0: R1=ctx() R10=fp0
@@ -92,26 +92,27 @@ When you run `sudo ./code/ch10/helpers_and_null_refinement`, Pitfall A stops at 
 R0 invalid mem access 'map_value_or_null'
 ```
 
+Look at `R0` right after slot `5`: **`R0=map_value_or_null(id=1,map=xdp_stats,ks=4,vs=16)`**. Because a Hash Map only stores keys that have been inserted (and any key can be deleted at runtime), a lookup can return `0` (`NULL`). Reading address `0 + 0` without checking first would crash the kernel!
 
-Look at `R0` right after slot `5`: **`R0=map_value_or_null(id=1,map=xdp_stats,ks=4,vs=16)`**. Because a failed Map lookup in Ring 0 returns `0` (`NULL`), reading address `0 + 0` without checking would crash the kernel!
+### Hash Map vs. Array Map: When Linux 6.x Skips `_or_null`
 
-### A surprise: the same bug can pass on an Array Map
+What happens if we run those exact same nine instructions against a 1-entry **Array Map** (`xdp_arr`) instead of a Hash Map?
 
-In an early draft of this book, Pitfall B used a 1-entry **Array Map**—and the Verifier **approved** it! Look at the `call` line when we run the same buggy bytecode on an Array Map with the constant key `0`:
-
-```{.c snippet="code/ch10/helpers_and_null_refinement.c" region="array-null-elision" location="code/ch10/helpers_and_null_refinement.c · main()" note="Same buggy bytecode on a 1-entry Array Map with constant key 0"}
+```{.c snippet="code/ch10/helpers_and_null_refinement.c" region="array-null-elision" location="code/ch10/helpers_and_null_refinement.c · main()" note="Running the same 9-slot lookup without a NULL check on a 1-entry Array Map"}
 ```
+
+On Linux 6.x, the Verifier **approves** it—look at slot `5`:
 
 ```text
 5: (85) call bpf_map_lookup_elem#1    ; R0=map_value(map=xdp_arr,ks=4,vs=16)
 6: (79) r1 = *(u64 *)(r0 +0)          ; R0=map_value(map=xdp_arr,ks=4,vs=16) R1=scalar()
 ```
 
-There is no `_or_null` here. Newer Linux kernels (6.x) added a shortcut inside `check_helper_call()`: if the Map is an Array (`can_elide_value_nullness()`), the key is a **known constant** (the Verifier saw `*(u32 *)(r10 - 4) = 0`), and that constant is smaller than `max_entries`, then the lookup *cannot* fail. The Verifier removes `PTR_MAYBE_NULL` on the spot. This is not a bug—it is the same flow-sensitive reasoning, applied one step earlier.
+Notice there is no `_or_null` at all! Recall from Chapter 9 that an Array Map pre-allocates all `0 .. max_entries - 1` slots up front and never deletes entries. In Linux 6.x, `check_helper_call()` checks `can_elide_value_nullness()` (*elide* means *omit*): when the Map is an Array and the stack holds a statically known constant key (`0`) smaller than `max_entries` (`1`), the kernel already knows the lookup cannot return `NULL`, so it drops `PTR_MAYBE_NULL` immediately.
 
 ::: {.aside}
-**Rule of thumb**  
-Never rely on this shortcut when you write portable programs. Older kernels still require the `NULL` check, and any non-constant key or any Hash Map needs it too. Always write `if r0 == 0`.
+**Always write `if r0 == 0` in portable code**  
+Do not skip the `NULL` check in real programs. Older Linux kernels still require `if r0 == 0` even on Array Maps, and any variable key or Hash Map always returns `map_value_or_null`.
 :::
 
 Now look at Figure 10.2 to see what happens the moment we insert **`if r0 == 0 goto exit`** right before touching `[r0 + 0]`.
@@ -197,7 +198,7 @@ Here is the exact call chain inside Linux 6.x that verified and ran our helper c
 
 1. **Watch `id=1` refine two registers at once!**: In `build_xdp_stats_prog()`, insert `BPF_MOV64_REG(BPF_REG_7, BPF_REG_0)` right after `call bpf_map_lookup_elem` (remember to adjust earlier jump offsets by `+1`!), still test `if r0 == 0`, and then read/write `[r7 + 0]` and `[r7 + 8]` through **`R7`** instead of `R0`! Run under `sudo` and watch `log_level = 2` upgrade *both* `R0` and `R7` from `map_value_or_null(id=1,...)` to `map_value(...)`!
 2. **Test `vs=16` bounds protection**: In `build_xdp_stats_prog()`, change offset `8` on slot `16` to **`16`** (`BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_0, 16)`—reaching 8 bytes past our 16-byte `struct xdp_stats`). Recompile and run under `sudo`. What exact error message does `check_map_access()` print?
-3. **Break the elision shortcut**: In `build_no_null_check_prog()`, replace the constant key with an unknown one—for example `r2 = *(u32 *)(r1 + 0)` stored to `fp - 4` (a value from the packet context). Load it against the **Array Map** again. Does `map_value_or_null` come back? Explain why, using `meta->const_map_key` in `check_helper_call()`.
+3. **Test Array Map lookup with a dynamic key**: In `build_no_null_check_prog()`, replace the constant key `0` with a runtime value—for example `r2 = *(u32 *)(r1 + 0)` stored to `fp - 4` (a value read from the packet context). Load it against the **Array Map** again. Does `map_value_or_null` come back? Explain why, using `get_constant_map_key()` in `check_helper_call()`.
 
 :::
 

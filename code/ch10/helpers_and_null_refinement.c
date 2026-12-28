@@ -6,7 +6,7 @@
 #include "raw_bpf.h"
 #include <stdio.h>
 
-/* Shared 16-byte value stored inside our 1-entry Array Map ('xdp_stats'). */
+/* Shared 16-byte value stored inside our 'xdp_stats' Map. */
 struct xdp_stats {
     uint64_t packets;      /* offset +0: total valid packets (>= 15 bytes) */
     uint64_t payload_sum;  /* offset +8: sum of payload byte pkt[14]       */
@@ -144,7 +144,7 @@ int main(void) {
     printf("[1] Disassembly of Our 23-Slot XDP Map Telemetry Program:\n");
     print_ch10_prog(preview, 23);
 
-    /* A Hash Map: the Verifier can NEVER prove a lookup succeeds, so NULL checks stay! */
+    /* Create our 4-bucket Hash Map ('xdp_stats') holding 16-byte counter structs. */
     int map_fd = raw_bpf_map_create(BPF_MAP_TYPE_HASH,
                                     sizeof(uint32_t), sizeof(struct xdp_stats),
                                     4, "xdp_stats");
@@ -165,7 +165,7 @@ int main(void) {
     char log_buf[16384];
 
     //> snippet: helper-pitfalls
-    /* Pitfall A: Stash 99 in caller-saved R4 across `call` -> `R4 !read_ok`! */
+    /* Pitfall A: Save 99 in caller-saved R4 across `call` -> `R4 !read_ok`! */
     const struct bpf_insn clobber_prog[] = {
         /* 0 */ BPF_MOV64_IMM(BPF_REG_4, 99),
         /* 1 */ BPF_EMIT_CALL(BPF_FUNC_ktime_get_ns),
@@ -198,7 +198,7 @@ int main(void) {
     }
 
     //> snippet: array-null-elision
-    /* Same buggy bytecode, but on a 1-entry ARRAY Map with the constant key 0. */
+    /* Run the same 9 instructions against a 1-entry Array Map with constant key 0. */
     int array_fd = raw_bpf_map_create(BPF_MAP_TYPE_ARRAY,
                                       sizeof(uint32_t), sizeof(struct xdp_stats),
                                       1, "xdp_arr");
@@ -207,7 +207,7 @@ int main(void) {
     int fd_c = raw_bpf_prog_load(BPF_PROG_TYPE_XDP, elided_prog, 9,
                                  "ch10_elided", 2, log_buf, sizeof(log_buf));
     //< snippet: array-null-elision
-    printf("\n[3b] Same Bug on an Array Map + Constant Key 0:\n");
+    printf("\n[3b] Same Lookup Without NULL Check on 1-Entry Array Map (Constant Key 0):\n");
     if (fd_c >= 0) {
         printf("    APPROVED! Verifier proved key 0 < max_entries, so the lookup cannot fail.\n");
         const char *call = strstr(log_buf, "5: (85) call bpf_map_lookup_elem");

@@ -8,6 +8,7 @@ code/ch07/test_run_lab
 code/ch08/verifier_conversations
 code/ch09/maps_and_relocs
 code/ch10/helpers_and_null_refinement
+code/ch11/concurrency_and_percpu
 *.o
 __pycache__/
 *.pyc

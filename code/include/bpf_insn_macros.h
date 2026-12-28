@@ -77,6 +77,14 @@
     BPF_LD_IMM64_RAW(DST, BPF_PSEUDO_MAP_FD, (uint32_t)(MAP_FD))
 //< snippet: macro-ld-map-fd
 
+//> snippet: macro-atomic
+/* Multi-CPU atomic memory update (`lock *(SIZE *)(dst + off) OP= src`, RFC 9669 §5.3) */
+#define BPF_ATOMIC_OP(SIZE, OP, DST, SRC, OFF)                   \
+    ((struct bpf_insn){                                          \
+        .code = BPF_STX | BPF_SIZE(SIZE) | BPF_ATOMIC,           \
+        .dst_reg = (DST), .src_reg = (SRC), .off = (OFF), .imm = (OP) })
+//< snippet: macro-atomic
+
 //> snippet: macro-jmp-call
 /* Unconditional & conditional branches (`target = PC + 1 + OFF`), helper calls, exit */
 #define BPF_JMP_A(OFF)                                           \

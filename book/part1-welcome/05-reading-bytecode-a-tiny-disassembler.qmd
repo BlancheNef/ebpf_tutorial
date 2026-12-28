@@ -89,15 +89,7 @@ Finally, we add branches (`target = PC + 1 + OFF`), helper calls, and `exit`:
 
 Now let’s look at the reverse direction: given an arbitrary array of `struct bpf_insn` bytes in memory, how do we print clean assembly lines without writing a 200-line chain of `if / else if` statements?
 
-Figure 5.1 shows the exact architecture used by Linux’s own `kernel/bpf/disasm.c`—and by our `code/ch05/tiny_disasm.c`.
-
-::: {.book-figure}
-![](../assets/ebpf-disasm-pipeline.svg)
-
-[Figure 5.1 — From C99 builder macros to human-readable assembly: bit-sliced lookup tables and `pc += 1` versus `pc += 2` stepping inside our disassembler.]{.figure-caption}
-:::
-
-Two simple C techniques keep the entire disassembler under 160 lines.
+Two simple C techniques—both taken straight from Linux’s own `kernel/bpf/disasm.c`—keep our entire `code/ch05/tiny_disasm.c` disassembler under 160 lines.
 
 ### 5.2.1 Technique 1: Bit-sliced lookup tables
 
@@ -114,7 +106,13 @@ Using C99 **designated array initializers** (`[index] = value`), we can map ever
 ```{.c snippet="code/ch05/tiny_disasm.c" region="lookup-tables" location="code/ch05/tiny_disasm.c" note="Bit-shifted designated initializers turn opcode bits directly into C operator strings"}
 ```
 
-Any unassigned slot in those 16-entry arrays (such as index `14` or `15`) is automatically set to `NULL` by the C compiler, giving us free detection of invalid opcodes!
+Any unassigned slot in those 16-entry arrays (such as index `14` or `15`) is automatically set to `NULL` by the C compiler, giving us free detection of invalid opcodes! Figure 5.1 traces how a single bit-shift turns Byte 0 into an `O(1)` table lookup.
+
+::: {.book-figure}
+![](../assets/ch05-bit-slice-tables.svg)
+
+[Figure 5.1 — Bit-sliced table lookup inside `tiny_disasm.c` and `kernel/bpf/disasm.c`: shifting Byte 0’s upper four bits right by 4 (`BPF_OP(0x2f) >> 4 == 2`) indexes directly into `alu_op_table[2]` (`"*="`), while unassigned indices hold `NULL`.]{.figure-caption}
+:::
 
 ### 5.2.2 Technique 2: Naming 200+ kernel helpers in four lines of C
 
@@ -143,6 +141,12 @@ Pay close attention to the loop variable `pc` (our slot index from `0` to `count
 * **Every standard 8-byte instruction** advances **`pc += 1`**.
 * **The two-slot 16-byte `LD_IMM64` instruction** (`in->code == (BPF_LD | BPF_DW | BPF_IMM)`) consumes *both* `insns[pc]` and `insns[pc + 1]`, advancing **`pc += 2`**!
 * **Defensive bounds check**: What if someone hands our disassembler a corrupted or truncated array whose final slot is `0x18` (`LD_IMM64`) without a companion slot after it? Checking `if (pc + 1 >= count)` *before* reading `insns[pc + 1]` prevents an out-of-bounds memory read!
+
+::: {.book-figure}
+![](../assets/ch05-pc-stepping.svg)
+
+[Figure 5.2 — Stepping `pc` across variable-width eBPF instructions: standard 8-byte slots advance `pc += 1`, whereas a 16-byte `LD_IMM64` consumes both `insns[5]` and its companion slot `insns[6]`, advancing `pc += 2` straight to `insns[7]`.]{.figure-caption}
+:::
 
 ```{.c snippet="code/ch05/tiny_disasm.c" region="disasm-loop" location="code/ch05/tiny_disasm.c · disasm_program()" note="Full table-driven disassembler loop handling 1-slot classes and 2-slot LD_IMM64"}
 ```

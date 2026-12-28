@@ -3,7 +3,8 @@
 //   - Chapter 6: raw_sys_bpf() and raw_bpf_prog_load()
 //   - Chapter 7: raw_bpf_prog_test_run()
 //   - Chapter 9: raw_bpf_map_create() and element lookup/update/delete/iteration
-//   - Chapters 10-13: Helpers, Ring Buffers, live event hooks, and `rawmon`
+//   - Chapter 11: raw_bpf_num_possible_cpus() for Per-CPU Map buffers
+//   - Chapters 12-13: Ring Buffers, live event hooks, and `rawmon`
 #ifndef CRAFTING_EBPF_RAW_BPF_H
 #define CRAFTING_EBPF_RAW_BPF_H
 
@@ -12,6 +13,7 @@
 #include <linux/bpf.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -140,5 +142,42 @@ static inline int raw_bpf_map_get_next_key(int map_fd, const void *key,
     return raw_sys_bpf(BPF_MAP_GET_NEXT_KEY, &attr, sizeof(attr));
 }
 //< snippet: raw-bpf-maps
+
+//> snippet: raw-bpf-num-cpus
+/* Count possible CPU slots from /sys/devices/system/cpu/possible (e.g. "0-11" -> 12).
+ * Per-CPU Map lookups always copy `round_up(value_size, 8) * num_possible_cpus` bytes. */
+static inline int raw_bpf_num_possible_cpus(void) {
+    FILE *fp = fopen("/sys/devices/system/cpu/possible", "r");
+    if (!fp) {
+        return -1;
+    }
+    char buf[128];
+    if (!fgets(buf, sizeof(buf), fp)) {
+        fclose(fp);
+        return -1;
+    }
+    fclose(fp);
+
+    int total = 0;
+    const char *p = buf;
+    while (*p && *p != '\n') {
+        unsigned int start = 0, end = 0;
+        int n = 0;
+        if (sscanf(p, "%u-%u%n", &start, &end, &n) == 2 && end >= start) {
+            total += (int)(end - start + 1);
+            p += n;
+        } else if (sscanf(p, "%u%n", &start, &n) == 1) {
+            total += 1;
+            p += n;
+        } else {
+            break;
+        }
+        if (*p == ',') {
+            p++;
+        }
+    }
+    return total > 0 ? total : -1;
+}
+//< snippet: raw-bpf-num-cpus
 
 #endif /* CRAFTING_EBPF_RAW_BPF_H */

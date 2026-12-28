@@ -33,12 +33,12 @@ Inside `kernel/bpf/log.c`, `attr.log_level` controls how much the Verifier talks
 `2` (`BPF_LOG_LEVEL2`) prints every explored instruction and state change even when verification **succeeds**!
 :::
 
-Before we run our five programs, let’s learn the layout of a modern Linux 6.x Verifier transcript (formatted by `print_insn_state()` and `print_verifier_state()` inside **`kernel/bpf/log.c`**). Figure 8.1 labels every piece of a real transcript line.
+Before we run our five programs, let’s learn the layout of a modern Linux 6.x Verifier transcript (formatted by `print_insn_state()` and `print_verifier_state()` inside **`kernel/bpf/log.c`**). Figure 8.1 splits a real transcript line at the semicolon `;`.
 
 ::: {.book-figure}
-![](../assets/ebpf-verifier-conversations.svg)
+![](../assets/ch08-log-line-anatomy.svg)
 
-[Figure 8.1 — Decoding a `log_level = 2` Verifier transcript line (`kernel/bpf/log.c`) and the five test conversations in `code/ch08/verifier_conversations.c`.]{.figure-caption}
+[Figure 8.1 — Anatomy of a `log_level = 2` Verifier line (`kernel/bpf/log.c`): disassembled bytecode on the left of `;`, and only the registers or stack slots changed by that instruction on the right.]{.figure-caption}
 :::
 
 Every transcript follows four simple rules:
@@ -56,6 +56,12 @@ Every transcript follows four simple rules:
      * **`m` (`STACK_MISC`)**: Initialized plain data byte (safe to read as a number, though the Verifier does not track which exact number is inside).
      * **`0` (`STACK_ZERO`)**: Known zero byte.
      * **`r` or printed value (`STACK_SPILL`)**: An 8-byte aligned **spilled** register saved temporarily onto the stack with its exact type and bounds preserved!
+
+::: {.book-figure}
+![](../assets/ch08-stack-byte-map.svg)
+
+[Figure 8.2 — Byte-by-byte view of stack slot `fp-8` after `*(u32 *)(r10 - 4) = 10`: the four upper bytes (`fp-1` through `fp-4`) become `'m'` (`STACK_MISC`), while the four lower bytes (`fp-5` through `fp-8`) remain unwritten `'?'` (`STACK_INVALID`).]{.figure-caption}
+:::
 
 ::: {.aside}
 **Linux 5.x vs. Linux 6.x log cleanup**  
@@ -137,6 +143,14 @@ Look how clean that diagnosis is! Because slot `2` is the target of a jump (`2 +
 ### Conversation 5: Busting the “eBPF forbids loops” myth (`APPROVED`, `R0 = 30`!)
 
 If you search the web for eBPF tutorials, you will still find older articles claiming *"eBPF forbids all backward jumps and loops."* That rule was true in early eBPF (Linux 3.18–5.2), when `check_cfg()` rejected every backward jump edge. **Since Linux 5.3 (2019), bounded loops are completely legal!** As long as the Verifier can prove your loop finishes within its **1,000,000-instruction verification budget**, backward jumps work normally.
+
+Figure 8.3 contrasts why Conversation 4 was rejected after one backward jump while Conversation 5 walks cleanly to `exit`.
+
+::: {.book-figure}
+![](../assets/ch08-loop-states.svg)
+
+[Figure 8.3 — Loop verification in action: Case 4 returns to slot `2` with the exact same register state (`R1 = 3`) and stops immediately, whereas Case 5 decreases `R1` on each pass (`3` → `P2` → `P1` → `P0`) and exits cleanly after 18 simulated instructions.]{.figure-caption}
+:::
 
 Watch our 8-instruction `case5_bounded_loop` prove both stack-byte tracking and 3-step loop termination in one transcript:
 

@@ -1,6 +1,5 @@
 ---
 title: "Preface"
-subtitle: "From Raw Bytecode to Linux Kernel Internals and Research Frontiers"
 template-partials:
   - theme/title-metadata.html
 ---

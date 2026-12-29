@@ -9,10 +9,10 @@ A desk-side reference aligned with **IETF RFC 9669** (*BPF Instruction Set Archi
 
 ::: {.aside}
 **A living appendix**  
-This card grows alongside our progress. Right now it covers **the foundational ISA, Map relocations, and `BPF_ATOMIC` encodings from Chapters 1–11**. Subprogram calls and CPUv4 extensions will be appended into Section A1.7 as soon as we build them in later parts.
+This card grows alongside our progress. Right now it covers **the foundational ISA, Map relocations, and `BPF_ATOMIC` encodings from Chapters 1–11**. Subprogram calls and CPUv4 extensions will be appended into Section A1.7 as soon as we build them in later volumes.
 :::
 
-Whenever you are hand-decoding hex bytes, writing our disassembler in Chapter 5, crafting raw `struct bpf_insn` programs in Part II, or building our `minibpf` interpreter in Part IV, keep this page open beside your editor.
+Whenever you are hand-decoding hex bytes, writing our disassembler in Chapter 5, crafting raw `struct bpf_insn` programs in Part II, or building our `minibpf` interpreter in Volume II, keep this page open beside your editor.
 
 ---
 
@@ -279,5 +279,5 @@ Introduced in Chapter 11, atomic memory updates combine class **`BPF_STX` (`0x03
 
 To keep this reference clear of premature buzzwords, the remaining RFC 9669 extensions will appear here as we build them:
 
-* **Part IV (Program-Local Calls — RFC 9669 §4.3.2)**: `BPF_CALL` (`0x85`) with `src_reg = 1` (`BPF_PSEUDO_CALL`) for calling BPF subprograms by PC-relative offset.
-* **Part IV & VI (CPUv4 / Conformance Extensions)**: Signed division/modulo (`SDIV`/`SMOD` with `off = 1`), sign-extending register moves (`MOVSX` with `off = 8/16/32`), sign-extending memory loads (`BPF_MEMSX = 0x80`), 32-bit-offset `JA` (`0x06`), and `bpf_arena` pointer casts.
+* **Volume II (Program-Local Calls — RFC 9669 §4.3.2)**: `BPF_CALL` (`0x85`) with `src_reg = 1` (`BPF_PSEUDO_CALL`) for calling BPF subprograms by PC-relative offset.
+* **Volumes II & IV (CPUv4 / Conformance Extensions)**: Signed division/modulo (`SDIV`/`SMOD` with `off = 1`), sign-extending register moves (`MOVSX` with `off = 8/16/32`), sign-extending memory loads (`BPF_MEMSX = 0x80`), 32-bit-offset `JA` (`0x06`), and `bpf_arena` pointer casts.

@@ -110,7 +110,7 @@ Once `bpf_check()` finishes, how does the kernel execute those instructions?
 In `kernel/bpf/Kconfig`, `CONFIG_BPF_JIT_ALWAYS_ON=y` forces JIT compilation for BPF programs and removes the interpreter fallback, whereas `CONFIG_BPF_JIT_DEFAULT_ON=y` keeps the interpreter compiled in but sets `bpf_jit_enable = 1` at boot.
 :::
 
-Path 5A is a compact software **Interpreter** (`___bpf_prog_run()` inside **`kernel/bpf/core.c`**)—a C dispatch loop that reads one 8-byte eBPF instruction at a time and updates an array of simulated 64-bit registers. When native JIT compilation is active, production kernels bypass Path 5A, but its ~900-line C implementation remains the readable reference definition of eBPF execution, and we will build our own clean version in Part IV.
+Path 5A is a compact software **Interpreter** (`___bpf_prog_run()` inside **`kernel/bpf/core.c`**)—a C dispatch loop that reads one 8-byte eBPF instruction at a time and updates an array of simulated 64-bit registers. When native JIT compilation is active, production kernels bypass Path 5A, but its ~900-line C implementation remains the readable reference definition of eBPF execution, and we will build our own clean version in Volume II.
 
 ### 2.1.6 Stop 5B: The Native JIT Compiler
 

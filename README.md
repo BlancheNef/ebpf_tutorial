@@ -1,16 +1,24 @@
 # Crafting eBPF
 
-> **From Raw Bytecode to Linux Kernel Internals and Research Frontiers**  
-> *A hands-on, build-it-from-scratch technical book inspired by Robert Nystrom’s [Crafting Interpreters](https://craftinginterpreters.com/).*
+> **Volume I — From Raw Bytecode to a Working Loader**  
+> *A hands-on, build-it-from-scratch technical book series inspired by Robert Nystrom’s [Crafting Interpreters](https://craftinginterpreters.com/).*
 
-Linux eBPF sits where operating systems, compilers, static program analysis, and computer architecture collide. Rather than hiding that machinery behind high-level boilerplate—or cramming five unfamiliar subsystems into a single chapter—*Crafting eBPF* takes an unhurried, one-concept-per-chapter climb across **six progressive stages**:
+Linux eBPF sits where operating systems, compilers, binary object formats, static program analysis, and computer architecture meet. Rather than hiding that machinery behind high-level frameworks—or cramming four subfields into a single rushed survey—*Crafting eBPF* builds the stack from first principles across **four focused volumes**, one clear mechanism per chapter:
 
-1. **Part I — Welcome & the Machine Model**: Survey the end-to-end map, then slow right down to master the 11-register virtual CPU, the 512-byte stack, 64-bit opcode bitfields, and a hand-written disassembler.
-2. **Part II — Speaking Raw eBPF to Ring 0**: Talk directly to `syscall(__NR_bpf, ...)` without `libbpf` or Clang, build kernel prerequisites (`anon_inode` FDs, IRQ contexts, Per-CPU storage, RCU) from plain C first principles, wire up maps and shared ring buffers, and hook live events.
-3. **Part III — Compilers, ELF, BTF, and CO-RE**: Re-introduce `clang -target bpf` cleanly—learning ELF anatomy from scratch before writing our own minimal C ELF loader, BTF reader, and CO-RE field relocator.
-4. **Part IV — Crafting `minibpf`: Concrete VM & Storage**: Build the concrete execution engine of our user-space C subsystem **`minibpf`** (`bpf_prog`, ALU64/ALU32 interpreter, call frames, and Array/Hash maps) mirrored against `kernel/bpf/core.c` and `hashtab.c`.
-5. **Part V — Crafting the Verifier: Static Analysis Step by Step**: Conquer `kernel/bpf/verifier.c` gently, starting from an **Abstract Interpretation 101** toy analyzer and adding one layer per chapter (`tnum`, intervals, reduced products, branch refinement, pointer provenance, stack spills, locks/references, liveness pruning, and Spectre hardening).
-6. **Part VI — Native JIT & Programmable Kernel Frontiers**: Learn raw x86-64 machine code from scratch, write a multi-pass x86-64 JIT for `minibpf`, and dissect BPF trampolines, `bpf_arena`, `kfuncs`, `struct_ops`, `sched_ext`, and open OSDI/SOSP/SIGCOMM/ASPLOS/PLDI/CAV research frontiers.
+| Volume | Title | Scope & Verifiable Milestone |
+| :--- | :--- | :--- |
+| **Volume I** *(this repo)* | ***From Raw Bytecode to a Working Loader*** | Assemble raw 64-bit instructions, drive `sys_bpf()`, Maps, ring buffers, and live hooks in plain C, and build an ELF / BTF / CO-RE loader verified on two end-to-end programs (29 chapters) |
+| **Volume II** | ***Building `minibpf`*** | Implement a clean user-space eBPF interpreter, subprogram call frames, and Array/Hash Maps in C, differential-tested against Volume I’s programs and inputs |
+| **Volume III** | ***Crafting the Verifier*** | Build a static bytecode verifier step by step (`check_cfg`, `tnum`, intervals, branch refinement, pointers, stack spills, state pruning) with minimal accept/reject test pairs |
+| **Volume IV** | ***Native Code & the Programmable Kernel*** | Compile verified bytecode to native x86-64 machine code in a multi-pass JIT, then dissect modern kernel extension frontiers (`trampolines`, `bpf_arena`, `kfuncs`, `struct_ops`, `sched_ext`) |
+
+---
+
+## Volume I Learning Arc (Chapters 1–29)
+
+1. **Part I — Welcome & the Machine Model (Ch 1–5)**: Trace the seven-stop territory map, then master the 11-register virtual CPU, the 512-byte stack frame, 64-bit `struct bpf_insn` encodings, C99 builder macros (`bpf_insn_macros.h`), and a shared table-driven disassembler (`tiny_disasm.h`).
+2. **Part II — Speaking Raw eBPF to Ring 0 (Ch 6–17)**: Talk directly to `syscall(__NR_bpf, ...)` without `libbpf` or Clang (`raw_bpf.h`), read `log_level = 2` Verifier transcripts, wire up Array/Hash/Per-CPU Maps, helpers, multi-CPU atomic updates, and `mmap`ped ring buffers, and attach live Socket Filter, XDP (`veth`), and syscall Tracepoint probes.
+3. **Part III — Compilers, ELF, BTF, and CO-RE (Ch 18–29)**: Re-introduce `clang -target bpf` with zero black boxes—comparing compiled C against our hand-written bytecode, diagnosing compiler–Verifier disagreements, and building our own C ELF64 section extractor, Map/global relocator, BTF type-graph reader, automatic `.maps` creator, and CO-RE field-offset patcher.
 
 ---
 
@@ -18,14 +26,14 @@ Linux eBPF sits where operating systems, compilers, static program analysis, and
 
 ```text
 ebpf_learning/
-├── _quarto.yml                        # Quarto book configuration
+├── _quarto.yml                        # Quarto book configuration (Volume I)
 ├── Makefile                           # Build, test-code, and HTML/SVG QA targets
-├── index.qmd                          # Preface & full living chapter roadmap
+├── index.qmd                          # Preface, series overview & 29-chapter roadmap
 ├── book/
 │   ├── assets/                        # Hand-inked vector SVG diagrams
 │   ├── part1-welcome/                 # Part I: Welcome & the Machine Model (Ch 1–5)
-│   ├── part2-raw-ebpf/                # Part II: Speaking Raw eBPF to Ring 0 (Ch 6–11+)
-│   ├── part3-minibpf-and-kernel/      # Parts III–VI: Loaders, minibpf, Verifier & JIT
+│   ├── part2-raw-ebpf/                # Part II: Speaking Raw eBPF to Ring 0 (Ch 6–17)
+│   ├── part3-minibpf-and-kernel/      # Part III: Compilers, ELF, BTF, and CO-RE (Ch 18–29)
 │   └── appendix/                      # Living RFC 9669 & Linux UAPI ISA desk card (A1)
 ├── code/
 │   ├── include/                       # Shared headers: bpf_insn_macros.h, tiny_disasm.h (Ch 5+) & raw_bpf.h (Ch 6+)

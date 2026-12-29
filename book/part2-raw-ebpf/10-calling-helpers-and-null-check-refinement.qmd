@@ -252,5 +252,5 @@ Before we move on, look back at slots `13..15` of `xdp_stats_prog` with a carefu
 
 In our single-threaded `BPF_PROG_TEST_RUN` experiment, `1 + 1 + 1` equaled `3` every time. **What happens on a real 16-core server when Core 0 and Core 1 both receive network packets at the exact same nanosecond?** Both cores read `100`, both compute `101`, and both write `101`—silently losing a packet! Worse yet, **why can’t an eBPF program simply lock a normal sleeping mutex while updating a Map?**
 
-To answer both questions cleanly—and prepare for lock-free Ring Buffers in Chapter 12—we pause in **Chapter 11 (*Kernel Concurrency 101: Contexts, Per-CPU & RCU*)** for a dedicated Prerequisite Bridge chapter explaining how concurrency actually works inside the Linux kernel.
+To answer both questions cleanly—and prepare for streaming individual packet events through ring buffers in Chapters 12–14—we turn next to **Chapter 11 (*Kernel Concurrency 101: Contexts, Per-CPU & RCU*)** and put our packet counter under real multi-CPU load.
 :::

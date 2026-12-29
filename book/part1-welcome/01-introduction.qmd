@@ -90,10 +90,10 @@ Every companion program under `code/` is written in plain, zero-dependency C usi
 
 ### 1.2.3 Two climbs: first from user space, then inside the engine
 
-Our journey unfolds in two halves across six parts:
+Our series unfolds in two stages:
 
-* **Speaking raw eBPF from user space (Parts I–III)**: First we learn the virtual CPU and its 64-bit instructions, talk straight to the running Linux kernel using raw system calls (no `libbpf`, no hidden macros), connect shared kernel data tables by hand, and build our own minimal program loader in C.
-* **Building `minibpf` & reading `kernel/bpf/` (Parts IV–VI)**: Then we step inside the kernel implementation. Reading a 25,000-line kernel file like `kernel/bpf/verifier.c` from scratch is hard because five separate jobs are mixed together in the same functions. So we first build our own clean, modular user-space C engine—**`minibpf`**—one small layer per chapter: first a working interpreter, then a step-by-step static Verifier, and finally a native x86-64 JIT compiler.
+* **Speaking raw eBPF & building a loader (Volume I, Parts I–III)**: In this book, we learn the virtual CPU and its 64-bit instructions, talk straight to the running Linux kernel through raw system calls (no `libbpf`, no hidden macros), stream events from live hooks, and write our own C ELF, BTF, and CO-RE program loader.
+* **Building `minibpf`, the Verifier & a native JIT (Volumes II–IV)**: Once we own the entire user-space pipeline, later volumes step inside the kernel implementation—building a clean user-space interpreter (`minibpf`), a static bytecode Verifier, and a native x86-64 JIT compiler side by side with `kernel/bpf/`.
 
 ### 1.2.4 Kernel Mirrors, Asides, Challenges, and Notes
 
@@ -107,7 +107,7 @@ Alongside the code, every chapter includes four recurring guides:
 ::: {.kernel-mirror}
 [Kernel Mirror · `kernel/bpf/...`]{.kernel-mirror-title}
 
-Whenever we test a feature or build a piece of `minibpf`, a **Kernel Mirror** box points you to the exact `.c` file and function name in the real Linux 6.x source tree—explaining why the production kernel looks the way it does without forcing you to read 20,000 lines at once.
+Whenever we test a kernel mechanism or build a user-space tool, a **Kernel Mirror** box points you to the exact `.c` file and function name in the real Linux 6.x source tree—explaining why the production kernel looks the way it does without forcing you to read 20,000 lines at once.
 :::
 
 At the end of each chapter, **Challenges** give you small hands-on experiments to try on your own machine, and a **Design & Research Note** steps back to explore the *why* behind Linux’s design choices and how recent research papers challenge or extend them.

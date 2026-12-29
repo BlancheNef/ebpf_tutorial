@@ -44,7 +44,7 @@ Understanding their physical layout makes every rule of their behavior obvious:
 ### 2. Hash Maps (`BPF_MAP_TYPE_HASH` · `kernel/bpf/hashtab.c`)
 
 * **Keys can be any byte size**: `key_size` can be 4 bytes (an IPv4 address or process ID), 16 bytes (an IPv6 address), or even a 24-byte C `struct` combining source IP, destination IP, and TCP port.
-* **Starts logically empty**: Looking up a key that has not been inserted yet returns `-1` with **`errno = ENOENT`** (*No such entry*). *(Internally, unless you pass `BPF_F_NO_PREALLOC`, Linux still pre-allocates a freelist pool of `max_entries` empty `htab_elem` nodes at creation time so interrupt-time insertions never stall—as we will trace in Chapter 11!)*
+* **Starts logically empty**: Looking up a key that has not been inserted yet returns `-1` with **`errno = ENOENT`** (*No such entry*). *(Internally, unless you pass `BPF_F_NO_PREALLOC`, Linux still pre-allocates a pool of `max_entries` empty `htab_elem` nodes at creation time to avoid runtime memory-allocator calls on hot update paths—as we will revisit in Chapter 11!)*
 * **Organized into hash buckets**: When you insert a key, the kernel runs a fast hash function (`jhash`) over the key bytes to pick a **hash bucket** (a slot in an internal bucket array that chains matching key/value entries together).
 * **Flexible update flags & deletion**: Calling `BPF_MAP_UPDATE_ELEM` accepts three mode flags:
   * **`BPF_ANY` (`0`)**: Create a new entry or overwrite an existing one.
@@ -238,7 +238,7 @@ Separating stateful Maps from stateless Programs turned out to be one of eBPF’
 As eBPF expanded from packet counters into storage engines, CPU schedulers, and security monitors, systems researchers hit the limits of fixed `key -> value` Map schemas:
 
 * **Pointer-less data structures in storage bypass (*XRP*, OSDI ’22)**: **XRP** (*eBPF-based Kernel Storage Functions*) runs custom B+ tree index lookups inside the Linux NVMe driver using eBPF, bypassing the filesystem stack to cut tail latency in half. Because classic eBPF Maps could not store direct pointers linking tree nodes together, early eBPF systems had to simulate trees using integer indices into Array Maps (`array[child_idx]`) and repeated helper calls.
-* **Typed kernel pointers (`kptr`) and shared 4 GB `bpf_arena` (Linux 6.x)**: Those exact research pain points pushed mainline Linux beyond classic Maps! First came BTF-typed pointers stored inside Map values (`kptr`, allocated via `bpf_mem_alloc`, which we will build in Part IV Chapter 24). Then Linux 6.9 (2024) introduced **`BPF_MAP_TYPE_ARENA`** (`bpf_arena`, covered in Part VI Chapter 40)—a 4 GB sparse shared virtual memory region mapped at the *same* pointers in both User Space and eBPF bytecode, letting eBPF finally build real pointer-based linked lists, trees, and lock-free queues!
+* **Typed kernel pointers (`kptr`) and shared 4 GB `bpf_arena` (Linux 6.x)**: Those exact research pain points pushed mainline Linux beyond classic Maps! First came BTF-typed pointers stored inside Map values (`kptr`, allocated via `bpf_mem_alloc`, covered in Volume II). Then Linux 6.9 (2024) introduced **`BPF_MAP_TYPE_ARENA`** (`bpf_arena`, covered in Volume IV)—a 4 GB sparse shared virtual memory region mapped at the *same* pointers in both User Space and eBPF bytecode, letting eBPF finally build real pointer-based linked lists, trees, and queues!
 
 ---
 

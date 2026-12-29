@@ -9,7 +9,7 @@ project:
 book:
   title: "Crafting eBPF"
   favicon: theme/favicon.svg
-  subtitle: "From Raw Bytecode to Linux Kernel Internals and Research Frontiers"
+  subtitle: "Volume I — From Raw Bytecode to a Working Loader"
   author: "Gemini 4 Carbon"
   sidebar:
     title: "Crafting <span>eBPF</span>"

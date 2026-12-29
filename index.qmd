@@ -13,7 +13,7 @@ Most eBPF tutorials open on page one by telling you to clone `libbpf-bootstrap`,
 This book takes the opposite road. Linux eBPF sits at the intersection of operating systems, compilers, static program analysis, and computer architecture—which means it is *genuinely hard*. Rather than rushing or cramming five unfamiliar subsystems into a single chapter, we take an unhurried, step-by-step climb across **six progressive parts**:
 
 1. **Part I — Welcome & the Machine Model**: Survey the whole landscape from 30,000 feet, then slow right down to learn the 11-register virtual CPU, the 512-byte stack, and the 64-bit instruction encoding one byte at a time—building our own disassembler before touching any complex tooling.
-2. **Part II — Speaking Raw eBPF to Ring 0**: Ban `libbpf`, `bcc`, and Clang at first. Talk straight to `syscall(__NR_bpf, ...)`, learn how file descriptors, kernel contexts, Per-CPU data, and RCU concurrency actually work from plain C first principles, wire up maps and lock-free ring buffers by hand, and hook live kernel events.
+2. **Part II — Speaking Raw eBPF to Ring 0**: Ban `libbpf`, `bcc`, and Clang at first. Talk straight to `syscall(__NR_bpf, ...)`, learn how file descriptors, kernel contexts, Per-CPU data, and RCU concurrency actually work from plain C first principles, wire up maps and shared ring buffers by hand, and hook live kernel events.
 3. **Part III — Compilers, ELF, BTF, and CO-RE**: Re-introduce `clang -target bpf` with zero black boxes—first learning the ELF binary format from scratch, then writing our own minimalist C loader, BTF parser, and CO-RE field-offset relocator.
 4. **Part IV — Crafting `minibpf`: Concrete VM & Storage**: Cross into kernel internals by building the *concrete* execution side of our standalone user-space C engine **`minibpf`** (program objects, ALU64/ALU32 interpreter, subprogram frames, and Array/Hash maps) side-by-side with `kernel/bpf/core.c` and `hashtab.c`.
 5. **Part V — Crafting the Verifier: Static Analysis Step by Step**: Conquer `kernel/bpf/verifier.c` without drowning. Starting from an **Abstract Interpretation 101** primer on a 100-line toy analyzer, we add one verification layer per chapter: CFG checks, `tnum` bitwise math, 64/32-bit intervals, reduced products, branch refinement, pointer provenance, stack spills, reference/lock lifetimes, liveness-guided state pruning, and Spectre hardening.
@@ -49,7 +49,9 @@ make -C code/ch01 run
 make test-code
 ```
 
-Every program runs safely as an ordinary user first (printing disassemblies, byte encodings, or environment checks); chapters that load live bytecode or create Maps inside Ring 0 also print the exact `sudo ./code/chXX/...` command when `CAP_BPF` is needed.
+Every program runs safely as an ordinary user first (printing disassemblies, byte encodings, or environment checks, and reporting `SKIP` when privilege is required); chapters that load live bytecode or create Maps inside Ring 0 print the exact `sudo ./code/chXX/...` command when `CAP_BPF` (plus `CAP_NET_ADMIN` for XDP, `CAP_SYS_ADMIN` for object-ID enumeration, or a mounted `/sys/fs/bpf` `bpffs` for Chapter 6 pinning) is needed.
+
+**Tested baseline & dependencies**: All code, Verifier transcripts, and kernel line references are tested against **Linux 6.18** (`x86_64`, UAPI `<linux/bpf.h>` and `<linux/btf.h>`, `CONFIG_DEBUG_INFO_BTF=y`, `bpf_jit_enable = 1`) using **GCC** (`-std=c11`, `pthread`), **Python 3** (`scripts/ci_sketch.py` SVG diagram generators), and **Quarto 1.11.9** (`make check` builds all C targets, renders the HTML book, and validates every snippet and diagram).
 
 ---
 
@@ -82,10 +84,10 @@ Every program runs safely as an ordinary user first (printing disassemblies, byt
    *Kernel Mirror*: `kernel/bpf/syscall.c` (`map_create`), `arraymap.c`, `hashtab.c`, `verifier.c` (`resolve_pseudo_ldimm64`) · *Design & Research Note*: **Why Did eBPF Separate Code from Data?** (*XRP*, `bpf_arena`)
 10. **[Calling Helpers & Null-Check Refinement](book/part2-raw-ebpf/10-calling-helpers-and-null-check-refinement.qmd)** — Invoking `bpf_map_lookup_elem#1` from hand-crafted bytecode, understanding `struct bpf_func_proto` contracts and caller-saved `R1..R5` clobbering vs. callee-saved `R6`, refining `map_value_or_null(id=1)` into `map_value` via `if r0 == 0`, and completing our first live Ring 0 → Map → User Space telemetry pipeline (`code/ch10/helpers_and_null_refinement.c`).  
     *Kernel Mirror*: `kernel/bpf/helpers.c`, `kernel/bpf/verifier.c` (`check_helper_call`, `mark_ptr_or_null_regs`) · *Design & Research Note*: **Flow-Sensitive Typing — How eBPF Brought PL Theory into C Bytecode** (*Occurrence Typing*, CVE-2022-23222, *Agni*, *Rex*)
-11. **Kernel Concurrency 101: Contexts, Per-CPU & RCU** *(Prerequisite Bridge · next)* — Why an eBPF program cannot just grab a sleeping mutex: a gentle, visual introduction to process vs. softirq vs. hardirq vs. NMI execution contexts, Per-CPU data, and **Read-Copy-Update (RCU)** grace periods inside Linux.  
-    *Kernel Mirror*: `include/linux/rcupdate.h`, `kernel/bpf/syscall.c` · *Design & Research Note*: **Non-Blocking Synchronization in Kernel Extensions**
-12. **Zero-Copy Telemetry: Lock-Free Ring Buffers** — Streaming variable-length events from Ring 0 to user space by `mmap`ping `BPF_MAP_TYPE_RINGBUF` consumer and producer pages directly in C, complete with acquire/release memory-barrier walkthroughs.  
-    *Kernel Mirror*: `kernel/bpf/ringbuf.c` · *Design & Research Note*: **Two-Phase `reserve`/`submit` Ordering vs. Perf Buffers**
+11. **[Kernel Concurrency 101: Contexts, Per-CPU & RCU](book/part2-raw-ebpf/11-kernel-concurrency-101-contexts-per-cpu-and-rcu.qmd)** *(Prerequisite Bridge)* — Why an eBPF program cannot grab a sleeping mutex: process vs. softirq vs. hardirq vs. NMI execution contexts, reproducing lost non-atomic counter updates across CPUs (`BPF_ATOMIC` vs. `BPF_MAP_TYPE_PERCPU_ARRAY`), and separating memory validity, key identity, and value consistency across RCU grace periods and pre-allocated Hash Maps (`code/ch11/concurrency_and_percpu.c`).  
+    *Kernel Mirror*: `include/linux/filter.h`, `kernel/bpf/arraymap.c`, `kernel/bpf/hashtab.c` · *Design & Research Note*: **From Big Kernel Locks to Per-CPU Arenas and RCU**
+12. **Zero-Copy Telemetry: Multi-Producer Ring Buffers** *(next)* — Streaming variable-length events from Ring 0 to user space by `mmap`ping `BPF_MAP_TYPE_RINGBUF` consumer and producer pages directly in C, tracing spinlock-serialized `reserve` (and accounting for `NULL` drops when full) alongside lockless `submit` memory-barrier ordering.  
+    *Kernel Mirror*: `kernel/bpf/ringbuf.c` · *Design & Research Note*: **Two-Phase `reserve`/`submit` Ordering, Drop Accounting & Perf Buffers**
 13. **Hooking Live Events: Sockets, Tracepoints & XDP** — Attaching our raw hand-crafted programs to live network sockets (`SO_ATTACH_BPF`), syscall tracepoints (`perf_event_open`), and `bpf_link` objects, watching live system events drive our bytecode.  
     *Kernel Mirror*: `kernel/bpf/syscall.c` (`link_create`), `kernel/trace/bpf_trace.c` · *Design & Research Note*: **File Descriptors, `bpf_link`, and Crash-Safe Detachment**
 
@@ -124,7 +126,7 @@ Every program runs safely as an ordinary user first (printing disassemblies, byt
 26. **Control-Flow Graphs, Loops & Unreachable Code** — Building `minibpf`’s structural pass: basic-block discovery, jump-target validation, unreachable instruction rejection, and tracing Linux’s journey from strict DAGs to bounded loops and open-coded iterators.  
     *Kernel Mirror*: `kernel/bpf/verifier.c` (`check_cfg`, `check_subprogs`) · *Design & Research Note*: **Proving Termination Without Solving the Halting Problem**
 27. **Bitwise Uncertainty: Tristate Numbers (`tnum`)** — Implementing `struct tnum { uint64_t value; uint64_t mask; }` from scratch—bitwise `&`, `|`, `^`, shifts, and carry-propagating addition—while comparing every line against `kernel/bpf/tnum.c`.  
-    *Kernel Mirror*: `include/linux/tnum.h`, `kernel/bpf/tnum.c` · *Design & Research Note*: **Automated SMT Verification of `tnum` (*Agni*, CAV ’22/’23)**
+    *Kernel Mirror*: `include/linux/tnum.h`, `kernel/bpf/tnum.c` · *Design & Research Note*: **Automated SMT Verification of `tnum` (*Agni*, CAV ’23)**
 28. **Interval Domains: 64-Bit and 32-Bit Bounds** — Building `mbpf_reg_state`’s four simultaneous intervals (`smin`/`smax`, `umin`/`umax`, `s32_min`/`s32_max`, `u32_min`/`u32_max`), handling modular wrap-around on addition/shifts, and understanding 32-bit subregister truncation.  
     *Kernel Mirror*: `include/linux/bpf_verifier.h`, `verifier.c` (`adjust_scalar_min_max_vals`) · *Design & Research Note*: **Signed vs. Unsigned Wrap-Around in Bit-Vector Domains**
 29. **The Reduced Product: Synchronizing `tnum` and Intervals** — Writing `reg_bounds_sync()` so known bits tighten interval endpoints and tight intervals reveal known high bits—and dissecting real kernel root-escalation CVEs triggered when this synchronization went slightly wrong!  
@@ -162,5 +164,5 @@ Every program runs safely as an ordinary user first (printing disassemblies, byt
 
 ### Backmatter
 
-* **[Appendix I: eBPF Instruction Set Quick Reference](book/appendix/a1-isa-quick-reference.qmd)** — Living desk-reference card for register conventions, `struct bpf_insn` fields, `LD_IMM64` Map relocation subtypes, and exact `Byte 0` hex tables (currently covering Chapters 1–9; expanded as new encodings arrive).
+* **[Appendix I: eBPF Instruction Set Quick Reference](book/appendix/a1-isa-quick-reference.qmd)** — Living desk-reference card for register conventions, `struct bpf_insn` fields, `LD_IMM64` Map relocation subtypes, `BPF_ATOMIC` operations, and exact `Byte 0` hex tables (currently covering Chapters 1–11; expanded as new encodings arrive).
 * **Appendix II: Linux `kernel/bpf/` Source File Map** — File-by-file guide and key data-structure cross-reference for Linux 6.x.

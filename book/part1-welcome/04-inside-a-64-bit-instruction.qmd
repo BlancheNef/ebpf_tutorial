@@ -9,209 +9,218 @@ subtitle: "Part I · Welcome"
 [— Ludwig Mies van der Rohe]{.epigraph-author}
 :::
 
-Flip back for a second to Chapter 1, when our very first C program printed out the raw memory bytes of `r0 = 42; exit`:
+Flip back for a second to Chapter 1, when our first C program printed the raw memory bytes of `r0 = 42; exit`:
 
 ```text
 insn[0]: b7 00 00 00 2a 00 00 00
 insn[1]: 95 00 00 00 00 00 00 00
 ```
 
-At the time, we spotted `2a` (`42` in hexadecimal) sitting near the middle of `insn[0]` and left `b7` and `95` unexplained. In Chapter 3, we met the machine those bytes talk to: eleven 64-bit registers (`R0` through `R10`) and a downward-growing 512-byte stack.
+At the time, we spotted `2a` (`42` in hexadecimal) sitting near the middle of `insn[0]` and left `b7` and `95` unexplained. In Chapter 3, we met the virtual CPU those bytes drive: eleven 64-bit registers (`R0` through `R10`) and a downward-growing 512-byte stack frame.
 
-Today we connect the two. Our single goal in this chapter is to unpack the **8-byte (64-bit) instruction format** that drives the eBPF virtual CPU. By the final page, you will be able to look at *any* raw 8-byte eBPF instruction in a hex dump, split it apart with pencil and paper, and tell exactly what operation, registers, offset, and constant it encodes—including the one two-slot extension eBPF uses when 8 bytes are not wide enough.
+Today we connect the two. Our single goal in this chapter is to unpack the **8-byte (64-bit) instruction format** defined in `<linux/bpf.h>` and RFC 9669. By the final page, you will be able to inspect any raw 8-byte eBPF instruction in a hex dump, split it apart by hand, and tell what operation, registers, offset, and constant it encodes—including the two-slot 16-byte form eBPF uses for 64-bit values.
 
 ---
 
 ## 4.1 Five Fields Inside Eight Bytes
 
-Open `/usr/include/linux/bpf.h` on any Linux machine, scroll down past the register numbers we met in Chapter 3, and you will find a small seven-line C structure that supports the entire eBPF ecosystem:
+Open `/usr/include/linux/bpf.h` on any Linux machine, scroll past the register enum from Chapter 3, and you will find the seven-line C structure used across the entire eBPF subsystem:
 
 ```c
 struct bpf_insn {
-    __u8  code;        /* Byte 0:     opcode (what action to perform)   */
-    __u8  dst_reg:4;   /* Byte 1 low: destination register (R0..R10)    */
-    __u8  src_reg:4;   /* Byte 1 hi:  source register (R0..R10)         */
-    __s16 off;         /* Bytes 2..3: signed 16-bit offset              */
-    __s32 imm;         /* Bytes 4..7: signed 32-bit immediate constant  */
+    __u8  code;        /* Byte 0:     opcode (operation & class)  */
+    __u8  dst_reg:4;   /* Byte 1:     destination register (4b)   */
+    __u8  src_reg:4;   /* Byte 1:     source register (4b)        */
+    __s16 off;         /* Bytes 2..3: signed 16-bit offset        */
+    __s32 imm;         /* Bytes 4..7: signed 32-bit immediate     */
 };
 ```
 
-Add up the widths: `1 + 1 + 2 + 4 = 8` bytes (`64` bits). Almost every instruction in eBPF occupies **one fixed 8-byte `struct bpf_insn` slot**. Tier 1 of Figure 4.1 shows how those five fields line up side by side in memory.
+Add up the widths: `1 + 1 + 2 + 4 = 8` bytes (`64` bits). Every standard eBPF instruction occupies **one fixed 8-byte `struct bpf_insn` slot**, mapped out in Figure 4.1.
 
 ::: {.book-figure}
-![](../assets/ebpf-insn-anatomy.svg)
+![](../assets/ch04-insn-field-layout.svg)
 
-[Figure 4.1 — Inside a 64-bit eBPF instruction: the 8-byte `struct bpf_insn` field layout, the two bit-splits of Byte 0 (`code`), and the two-slot 16-byte `LD_IMM64` wide instruction.]{.figure-caption}
+[Figure 4.1 — Inside a 64-bit `struct bpf_insn` slot: the five fields across Bytes `0..7`, illustrated with the little-endian bytes `7b 6a f8 ff 00 00 00 00` for `*(u64 *)(r10 - 8) = r6`.]{.figure-caption}
 :::
 
-Let’s walk across those 8 bytes from left to right and see why each field has the exact size it does.
+Let’s walk across those 8 bytes from left to right.
 
 ### 4.1.1 Byte 0: `code` (8 bits)
 
-The very first byte is the instruction’s **action code**. It tells the CPU whether to add two numbers, compare two registers and jump, call a helper, or load bytes from memory. We will unpack its internal bit layout in Section 4.2.
+Byte 0 is the instruction’s **opcode**. It tells the CPU whether to run arithmetic, compare values and branch, call a helper, or transfer bytes between registers and memory. We unpack its internal bit fields in Section 4.2.
 
-### 4.1.2 Byte 1: Two registers packed into one byte (`dst_reg:4` & `src_reg:4`)
+### 4.1.2 Byte 1: Two 4-bit nibbles (`dst_reg:4` & `src_reg:4`)
 
-Look at `:4` after `dst_reg` and `src_reg` in `struct bpf_insn`. In C, `:4` declares a **4-bit bitfield**—a miniature integer only four bits wide instead of a full 8-bit byte.
+Look at `:4` after `dst_reg` and `src_reg` in `struct bpf_insn`. In C, `:4` declares a **4-bit bitfield**—half of an 8-bit byte (often called a **nibble**).
 
-Why four bits? Because 4 bits can hold unsigned numbers from `0` through `15` ($2^4 = 16$). Since eBPF only has eleven registers (`R0` = `0` through `R10` = `10`), four bits is plenty for a register number! Packing *both* `dst_reg` and `src_reg` as two 4-bit halves (called **nibbles**) inside Byte 1 saved a whole byte, leaving room for a 16-bit offset and a 32-bit constant in the remaining six bytes.
+Why 4 bits? Because 4 bits represent unsigned integers `0` through `15` ($2^4 = 16$). Since eBPF has eleven registers (`R0` = `0` through `R10` = `10`), 4 bits fit any register number with room to spare. Packing both `dst_reg` and `src_reg` into Byte 1 leaves six full bytes for `off` and `imm`.
 
 ::: {.aside}
-**Big-endian machines flip the nibbles!**  
-On big-endian CPUs (like IBM s390x mainframes), C compilers pack the first bitfield (`dst_reg`) into the *high* 4 bits instead of the low 4 bits. Inside `include/uapi/linux/bpf.h` in the kernel source tree, Linux actually checks `__BYTE_ORDER` so `struct bpf_insn` matches the host CPU’s native bitfield order!
+**How C ABIs pack Byte 1**  
+Notice that `include/uapi/linux/bpf.h` declares `dst_reg:4` and `src_reg:4` directly with **no** `__BYTE_ORDER` `#ifdef`. C bitfield order comes from the target platform ABI: little-endian Linux ABIs (x86-64, ARM64) place the first bitfield (`dst_reg`) in bits `3..0`, whereas big-endian Linux ABIs (IBM s390x) place `dst_reg` in bits `7..4` (standardized in RFC 9669 §3.1). Cross-endian tools unpack Byte 1 with explicit bit shifts instead of host bitfields.
 :::
 
-Here is a neat visual trick for reading Byte 1 in hexadecimal on little-endian machines (like x86-64 and ARM64):
+On little-endian machines (such as x86-64 and ARM64), reading Byte 1 in hexadecimal follows a clean pattern:
 
-* C places the first 4-bit field (**`dst_reg`**) in the **lower 4 bits** (`bits 3..0`, the right hex digit).
-* C places the second 4-bit field (**`src_reg`**) in the **upper 4 bits** (`bits 7..4`, the left hex digit).
+* **`dst_reg`** sits in the **lower 4 bits** (`bits 3..0`, the right hex digit).
+* **`src_reg`** sits in the **upper 4 bits** (`bits 7..4`, the left hex digit).
 
-Suppose an instruction copies `R6` into stack memory pointed to by `R10` (`src_reg = 6`, `dst_reg = 10`, which is `a` in hex). In memory, Byte 1 is **`0x6a`**:
+Suppose an instruction stores `R6` into stack memory addressed by `R10` (`src_reg = 6`, `dst_reg = 10`, which is `0xa` in hex). In memory on x86-64, Byte 1 is **`0x6a`**:
 
 ```text
 Byte 1 = 0x6a
-           │└─ right hex digit (low 4 bits)  = 0xa = 10 → dst_reg = R10
-           └── left hex digit  (high 4 bits) = 0x6 =  6 → src_reg = R6
+           │└─ right hex digit (bits 3..0) = 0xa = 10 -> dst_reg = R10
+           └── left hex digit  (bits 7..4) = 0x6 =  6 -> src_reg = R6
 ```
 
-Once you notice that Byte 1 in hex always reads **`[src][dst]`**, you can read register numbers straight off a hex dump at a glance!
+One important rule from RFC 9669 §3.1: **when an instruction does not use `src_reg` (or `dst_reg`), its 4-bit nibble must be `0`**—so a `0` nibble in `Byte 1` does *not* automatically mean the instruction reads `R0`! You always check `code` first to see which operands the instruction actually uses.
 
 ### 4.1.3 Bytes 2–3: `off` (signed 16-bit offset, `-32,768` to `+32,767`)
 
-The next two bytes hold a **signed 16-bit integer** (`__s16`, stored least-significant byte first on little-endian CPUs) used whenever an instruction needs a short distance:
+Bytes 2 and 3 hold a **signed 16-bit integer** (`__s16`, stored least-significant byte first on little-endian CPUs):
 
-* **In memory instructions**, `off` is a **byte offset** added to a base pointer—like `-8` (`0xfff8`, stored in RAM as `f8 ff`) when writing to our stack slot `*(u64 *)(r10 - 8)`!
-* **In jump instructions**, `off` is an **instruction-slot offset** telling the CPU how many 8-byte slots forward (`+3`) or backward (`-4`) to jump.
+* **In memory instructions**, `off` is a **signed byte offset** added to a base register—such as `-8` (`0xfff8`, stored in RAM as `f8 ff`) when accessing `*(u64 *)(r10 - 8)`.
+* **In standard jump instructions**, `off` is a **signed slot offset** counting how many 8-byte slots forward (`+1`) or backward (`-4`) to branch. *(Modern CPUv4 / RFC 9669 §4.3 also adds one long unconditional jump, `BPF_JMP32 | BPF_JA`, which keeps `off = 0` and uses 32-bit `imm` instead; see Section 4.2.2.)*
 
 ### 4.1.4 Bytes 4–7: `imm` (signed 32-bit immediate, `-2,147,483,648` to `+2,147,483,647`)
 
-The final four bytes hold a **signed 32-bit constant** (`__s32`) stored directly inside the instruction—called an **immediate** value because the number sits *immediately* inside the instruction stream rather than in a separate memory table. In Chapter 1’s `r0 = 42`, `imm` held `42` (`0x0000002a`, stored little-endian as `2a 00 00 00`). When calling a kernel helper (`call`), `imm` holds the integer ID of the helper function to call!
+Bytes 4 through 7 hold a **signed 32-bit constant** (`__s32`) embedded directly inside the instruction—called an **immediate** constant. In Chapter 1’s `r0 = 42`, `imm` held `42` (`0x0000002a`, stored little-endian as `2a 00 00 00`). In a helper `call` instruction, `imm` holds the integer ID of the kernel helper function!
 
 ---
 
 ## 4.2 Decoding Byte 0 (`code`): One Tag, Three Families
 
-Now let’s look closely at **Byte 0 (`code`)**—Tier 2 of Figure 4.1. How does one 8-bit number encode arithmetic, conditional branches, function calls, and four different widths of memory loads and stores cleanly?
+How does a single byte (`code`) encode 64-bit math, 32-bit math, branches, calls, and four widths of memory loads and stores?
 
-The key is in the **lowest 3 bits** (`code & 0x07`). Before checking anything else, every eBPF decoder extracts those bottom 3 bits using `BPF_CLASS(code)`. Three bits give eight possible class numbers (`0x00` through `0x07`):
+Everything starts with the **lowest 3 bits** (`code & 0x07`), extracted with `BPF_CLASS(code)`. Three bits select one of eight instruction classes (`0x00` through `0x07`):
 
-```{.c snippet="code/ch04/decode_insn.c" region="class-name-helper" location="code/ch04/decode_insn.c · bpf_class_name()" note="The lowest 3 bits of Byte 0 (code & 0x07) select one of eight instruction classes"}
+```{.c snippet="code/ch04/decode_insn.c" region="class-name-helper" location="code/ch04/decode_insn.c · bpf_class_name()" note="Bits 2..0 of Byte 0 (code & 0x07) select one of eight instruction classes"}
 ```
 
 ::: {.aside}
 **Old names in `bpf_common.h`**  
-If you open `/usr/include/linux/bpf_common.h` (inherited from 1993 Classic BPF), you will see `0x06` listed as `BPF_RET` and `0x07` as `BPF_MISC`. Modern eBPF replaced both and reused those two 3-bit slots in `bpf.h` as `BPF_JMP32` (`0x06`) and `BPF_ALU64` (`0x07`)!
+In `/usr/include/linux/bpf_common.h` (from 1993 Classic BPF), `0x06` was `BPF_RET` and `0x07` was `BPF_MISC`. Modern eBPF retired both and reused `0x06` as `BPF_JMP32` and `0x07` as `BPF_ALU64` in `bpf.h`.
 :::
 
-Even better, those eight classes really group into **three simple families**, and the upper 5 bits of `code` follow just two clean patterns (Boxes 2A and 2B in Figure 4.1).
+Once you check `BPF_CLASS(code)`, the remaining 5 bits of Byte 0 follow one of **two clean bit-slice rules**, drawn in Figure 4.2:
+
+::: {.book-figure}
+![](../assets/ch04-opcode-bit-splits.svg)
+
+[Figure 4.2 — The two bit-slice formats of Byte 0 (`code`): Rule A (`4 + 1 + 3` bits) for arithmetic and jump classes (`0x04`–`0x07`), and Rule B (`3 + 2 + 3` bits) for load and store classes (`0x00`–`0x03`).]{.figure-caption}
+:::
 
 ### 4.2.1 Family 1: Math & Bit Operations (`BPF_ALU64` & `BPF_ALU`)
 
-Two classes handle all arithmetic and bitwise math:
+Two classes handle arithmetic and bitwise operations:
 
-* **`BPF_ALU64` (`0x07`)**: Full 64-bit operations on `r0`–`r9` (`r0 += r2`).
-* **`BPF_ALU` (`0x04`)**: 32-bit operations on subregisters `w0`–`w9` (`w0 += w2`, which—as we saw in Chapter 3—automatically zeroes the upper 32 bits of `R0`!).
+* **`BPF_ALU64` (`0x07`)**: 64-bit operations on `r0`–`r9` (`r0 += r2`).
+* **`BPF_ALU` (`0x04`)**: 32-bit operations on `w0`–`w9` (`w0 += w2`, which zeroes bits `63..32` of `R0`).
 
-For both math classes, Byte 0 splits cleanly into **`4 + 1 + 3` bits** (Box 2A in Figure 4.1):
+Both classes use **Rule A (`4 + 1 + 3` bits)**:
 
-1. **Bits `7..4` (`BPF_OP(code) = code & 0xf0`)**: A 4-bit operation code selecting which math operation to run—such as `BPF_ADD` (`0x00`), `BPF_SUB` (`0x10`), `BPF_MUL` (`0x20`), `BPF_AND` (`0x50`), `BPF_LSH` (`0x60`, left shift), or `BPF_MOV` (`0xb0`, copy/assign).
-2. **Bit `3` (`BPF_SRC(code) = code & 0x08`)**: A 1-bit switch choosing where the right-hand input comes from:
-   * **`BPF_K` (`0x00`)**: Use the 32-bit constant **`imm`** (the letter `K` comes from 1993 BSD’s shorthand for *Konstant*, e.g., `r0 = 42`).
-   * **`BPF_X` (`0x08`)**: Use the register **`src_reg`** (named after Classic BPF’s old `X` register, e.g., `r6 = r1`).
+1. **Bits `7..4` (`BPF_OP(code) = code & 0xf0`)**: Selects the math operation—such as `BPF_ADD` (`0x00`), `BPF_SUB` (`0x10`), `BPF_MUL` (`0x20`), `BPF_DIV` (`0x30`), `BPF_AND` (`0x50`), `BPF_LSH` (`0x60`), or `BPF_MOV` (`0xb0`).
+2. **Bit `3` (`BPF_SRC(code) = code & 0x08`)**: Selects where the source operand comes from:
+   * **`BPF_K` (`0x00`)**: Use the 32-bit immediate **`imm`** (`K` from 1993 BSD’s *Konstant*, e.g., `r0 = 42`; `src_reg` is unused and set to `0`).
+   * **`BPF_X` (`0x08`)**: Use register **`src_reg`** (e.g., `r6 = r1`; `imm` is unused and set to `0`).
 3. **Bits `2..0` (`BPF_CLASS(code)`)**: `0x07` (`BPF_ALU64`) or `0x04` (`BPF_ALU`).
 
-Let’s test that formula on Chapter 1’s mystery byte **`0xb7`** (`r0 = 42`)!
+::: {.aside}
+**ISA runtime rules vs. Linux load-time checks**  
+RFC 9669 §4.1 defines safe runtime results if a register divisor (`BPF_X`) is `0` (`DIV` yields `0`; `MOD` keeps `dst` or zero-extends `w_dst`) and masks register shift counts (`& 63` or `& 31`). At load time, however, Linux’s `check_alu_op()` rejects constant `BPF_K` `imm == 0` division (`div by zero`) and out-of-range constant shifts (`invalid shift`) immediately.
+:::
+
+Check Chapter 1’s first byte **`0xb7`** (`r0 = 42`):
 
 ```text
-  0xb0  (BPF_MOV   in bits 7..4: copy a value into dst_reg)
-| 0x00  (BPF_K     in bit  3   : take the value from imm = 42)
+  0xb0  (BPF_MOV   in bits 7..4: copy value into dst_reg)
+| 0x00  (BPF_K     in bit  3   : read constant from imm = 42)
 | 0x07  (BPF_ALU64 in bits 2..0: 64-bit operation on R0)
 ------
-  0xb7  !
+  0xb7
 ```
 
-What if we want `r6 = r1` instead (copy register `R1` into `R6`)? Flip Bit 3 from `BPF_K` (`0x00`) to `BPF_X` (`0x08`): `0xb0 | 0x08 | 0x07 =` **`0xbf`**! Every bit has a clear job.
+Flip Bit 3 from `BPF_K` (`0x00`) to `BPF_X` (`0x08`) for `r6 = r1`, and `0xb0 | 0x08 | 0x07` becomes **`0xbf`**.
 
 ### 4.2.2 Family 2: Control Flow (`BPF_JMP` & `BPF_JMP32`)
 
-Jump instructions use the **exact same `4 + 1 + 3` split** as math instructions:
+Jump classes reuse **Rule A (`4 + 1 + 3` bits)**:
 
-* **Bits `2..0`**: `BPF_JMP` (`0x05`, compare full 64-bit registers) or `BPF_JMP32` (`0x06`, compare lower 32-bit subregisters).
+* **Bits `2..0`**: `BPF_JMP` (`0x05`, 64-bit comparisons, calls, and `exit`) or `BPF_JMP32` (`0x06`, 32-bit comparisons and wide `JA`).
 * **Bit `3`**: `BPF_K` (`0x00`, compare `dst_reg` against `imm`) or `BPF_X` (`0x08`, compare `dst_reg` against `src_reg`).
-* **Bits `7..4`**: Which comparison or control transfer to perform—such as `BPF_JA` (`0x00`, unconditional jump), `BPF_JEQ` (`0x10`, jump if `==`), `BPF_JNE` (`0x50`, jump if `!=`), `BPF_JGT` (`0x20`, unsigned `>`), `BPF_JSGT` (`0x60`, signed `>`), **`BPF_CALL` (`0x80`, call helper/subprogram)**, and **`BPF_EXIT` (`0x90`, return from program)**.
+* **Bits `7..4`**: Operation—such as `BPF_JA` (`0x00`, unconditional jump), `BPF_JEQ` (`0x10`, `==`), `BPF_JNE` (`0x50`, `!=`), `BPF_JGT` (`0x20`, unsigned `>`), `BPF_JSGT` (`0x60`, signed `>`), **`BPF_CALL` (`0x80`)**, and **`BPF_EXIT` (`0x90`)**.
 
-Check Chapter 1’s second opcode byte **`0x95`** (`exit`): `0x90 (BPF_EXIT) | 0x00 | 0x05 (BPF_JMP) = 0x95`!
+Check Chapter 1’s second opcode **`0x95`** (`exit`): `0x90 (BPF_EXIT) | 0x00 | 0x05 (BPF_JMP) = 0x95` (with `dst_reg`, `src_reg`, `off`, and `imm` all unused and set to `0`).
 
-There is one essential detail to remember about conditional jumps: **how `off` counts jump distance**.
+Pay close attention to **how jump targets are calculated** from the current program counter (`PC`):
 
-Suppose the virtual CPU’s program counter (`PC`) is currently executing instruction `4`, which says `if r6 == 0 goto +1` (`off = 1`). Where does it land if `r6` is zero?
-
-1. On *every* normal 8-byte instruction, the CPU first advances `PC` to the **next** slot: `4 + 1 = 5`.
-2. If the jump condition holds, it adds `off` on top of that: **`target = PC + 1 + off`** (`4 + 1 + 1 = 6`)!
-
-In other words, `off = +1` means **“skip 1 instruction”** (skipping `insn[5]` and landing on `insn[6]`). By the same rule, `off = 0` skips zero instructions (landing on `insn[5]` either way), and `off = -2` jumps backward to `4 + 1 - 2 = insn[3]`.
+1. On every standard single-slot branch (`BPF_JMP` conditionals, `BPF_JMP32` conditionals, and classic unconditional `BPF_JMP | BPF_JA = 0x05`), the CPU advances past the branch slot (`PC + 1`) and adds the 16-bit signed `off` field: **`target = PC + 1 + off`**.
+   * When `PC = 4` executes `if r6 == 0 goto +1` (`off = 1`), taking the branch lands on `4 + 1 + 1 =` **slot `6`** (skipping slot `5`).
+   * An offset of `off = -2` at `PC = 4` jumps backward to `4 + 1 - 2 =` **slot `3`**.
+2. For very large programs that need to jump farther than 16-bit `off` (`±32,767` slots) can reach, CPUv4 / RFC 9669 §4.3 defines **`BPF_JMP32 | BPF_JA` (`0x06`)**, which sets `off = 0` and adds the **32-bit signed `imm`** instead: **`target = PC + 1 + imm`**.
 
 ### 4.2.3 Family 3: Memory Loads & Stores (`LDX`, `STX`, `ST`, `LD`)
 
-The remaining four classes move bytes between registers and memory (such as our 512-byte stack, a packet buffer, or a Map entry):
+The four memory classes move `1`, `2`, `4`, or `8` bytes between registers and memory:
 
-* **`BPF_LDX` (`0x01`)**: **Load** from memory address `src_reg + off` into `dst_reg` (`r0 = *(u64 *)(r10 - 8)`).
-* **`BPF_STX` (`0x03`)**: **Store** register `src_reg` into memory address `dst_reg + off` (`*(u64 *)(r10 - 8) = r6`).
-* **`BPF_ST` (`0x02`)**: **Store** immediate constant `imm` directly into `dst_reg + off` (`*(u64 *)(r10 - 8) = 1000`).
-* **`BPF_LD` (`0x00`)**: Special loads—most notably our wide 64-bit constant loader in Section 4.3.
+* **`BPF_LDX` (`0x01`)**: **Load** `[src_reg + off]` into `dst_reg` (`r0 = *(u64 *)(r10 - 8)`).
+* **`BPF_STX` (`0x03`)**: **Store** `src_reg` into `[dst_reg + off]` (`*(u64 *)(r10 - 8) = r6`).
+* **`BPF_ST` (`0x02`)**: **Store** immediate `imm` into `[dst_reg + off]` (`*(u64 *)(r10 - 8) = 1000`).
+* **`BPF_LD` (`0x00`)**: Special loads—most notably the two-slot 64-bit immediate load in Section 4.3.
 
 ::: {.aside}
 **Why is a “Word” 32 bits here?**  
-On x86 assembly (born on 16-bit chips in 1978), a “word” means 16 bits. Classic BPF was born in 1993 on 32-bit RISC workstations, so in BPF terminology **Word (`BPF_W`)** means 32 bits (4 bytes), **Half-word (`BPF_H`)** means 16 bits (2 bytes), and **Double-word (`BPF_DW`)** means 64 bits (8 bytes)!
+x86 assembly grew out of 16-bit chips (1978), where a “word” meant 16 bits. Classic BPF was designed in 1993 on 32-bit workstations, so in BPF **`BPF_W` (Word)** is 32 bits (4 bytes), **`BPF_H` (Half-word)** is 16 bits (2 bytes), and **`BPF_DW` (Double-word)** is 64 bits (8 bytes).
 :::
 
-Because memory instructions need to specify *how many bytes* to read or write (`1`, `2`, `4`, or `8` bytes), they split Byte 0 into **`3 + 2 + 3` bits** instead (Box 2B in Figure 4.1):
+Memory opcodes use **Rule B (`3 + 2 + 3` bits)**:
 
-1. **Bits `7..5` (`BPF_MODE(code) = code & 0xe0`)**: Addressing mode—for ordinary pointer reads and writes, this is `BPF_MEM` (`0x60`), meaning standard `[base_reg + off]` addressing (while `BPF_ATOMIC = 0xc0` handles multi-CPU atomic updates like shared counters!).
-2. **Bits `4..3` (`BPF_SIZE(code) = code & 0x18`)**: Transfer width—`BPF_B` (`0x10`, 1 byte), `BPF_H` (`0x08`, 2 bytes), `BPF_W` (`0x00`, 4 bytes), or `BPF_DW` (`0x18`, 8 bytes).
-3. **Bits `2..0` (`BPF_CLASS(code)`)**: `LDX`, `STX`, `ST`, or `LD`.
+1. **Bits `7..5` (`BPF_MODE(code) = code & 0xe0`)**: Addressing mode—`BPF_MEM` (`0x60`) for normal `[base + off]` loads/stores, `BPF_ATOMIC` (`0xc0`) for multi-CPU atomic updates (Chapter 11), and `BPF_IMM` (`0x00`) for 64-bit immediate loads.
+2. **Bits `4..3` (`BPF_SIZE(code) = code & 0x18`)**: Transfer size—`BPF_W` (`0x00`, 4 B), `BPF_H` (`0x08`, 2 B), `BPF_B` (`0x10`, 1 B), or `BPF_DW` (`0x18`, 8 B).
+3. **Bits `2..0` (`BPF_CLASS(code)`)**: `LD` (`0x00`), `LDX` (`0x01`), `ST` (`0x02`), or `STX` (`0x03`).
 
-Check how clean that makes saving (spilling) 8 bytes of `R6` onto the stack (`*(u64 *)(r10 - 8) = r6`): `0x60 (BPF_MEM) | 0x18 (BPF_DW) | 0x03 (BPF_STX) =` **`0x7b`**!
+Spilling 8 bytes of `R6` onto the stack (`*(u64 *)(r10 - 8) = r6`) combines `0x60 (BPF_MEM) | 0x18 (BPF_DW) | 0x03 (BPF_STX) =` **`0x7b`**.
 
 ---
 
 ## 4.3 The 16-Byte Exception: `LD_IMM64`
 
-Pause for a moment and notice a size limit in Tier 1 of Figure 4.1.
+Every single-slot `struct bpf_insn` spends 32 bits on `code`, `dst_reg`, `src_reg`, and `off`, leaving **32 bits** for `imm`. Ordinary constants (`0`, `42`, `-8`, `4096`) fit in 32 bits—but full 64-bit constants (`0x0123456789abcdefULL`) and 64-bit kernel Map pointers (`struct bpf_map *`, resolved in Stop 4 of Chapter 2) do not!
 
-Every `struct bpf_insn` is **64 bits** wide in total—and 32 of those bits are already used (`code`, `dst_reg`, `src_reg`, and `off`), leaving only **32 bits** for `imm`. Most constants in C (`0`, `1`, `42`, `-8`, `4096`) fit easily inside a signed 32-bit integer.
+eBPF handles 64-bit constants with **one double-wide 16-byte instruction**, **`LD_IMM64`** (`code = BPF_LD | BPF_DW | BPF_IMM = 0x18`), drawn in Figure 4.3:
 
-But what happens when your eBPF program needs to load a **full 64-bit value** into a register—like `0x0123456789abcdefULL`, or a **64-bit kernel memory address** pointing to an eBPF Map (`struct bpf_map *`, remember Stop 4 of Chapter 2 rewriting our Map placeholder into a real 64-bit pointer!)? You cannot fit a 64-bit number into a 32-bit field!
+::: {.book-figure}
+![](../assets/ch04-ld-imm64-pair.svg)
 
-eBPF solves this with **one single double-wide instruction** in the entire ISA, called **`LD_IMM64`** (`code = BPF_LD | BPF_DW | BPF_IMM = 0x18`), shown in Tier 3 of Figure 4.1:
-
-* **Slot 1 (`insn[i]`)**: Carries `code = 0x18`, the target register in `dst_reg`, and the **lower 32 bits** of the 64-bit number in `imm`.
-* **Slot 2 (`insn[i + 1]`)**: Immediately follows as a second companion slot (`code = 0x00`, registers and `off` set to `0`) whose `imm` carries the **upper 32 bits** of the 64-bit number!
-
-::: {.aside}
-**Why Verifier logs skip a number!**  
-Whenever you read a Verifier log or `llvm-objdump` listing and see line `0:` jump straight to line `2:` (with no line `1:`!), that is normal—line `0` was a two-slot `LD_IMM64` occupying both `insn[0]` and `insn[1]`!
+[Figure 4.3 — The two-slot 16-byte `LD_IMM64` instruction: Slot `i` holds `code = 0x18`, `dst_reg`, and the lower 32 bits (`lo.imm`), while companion Slot `i + 1` holds `code = 0x00` and the upper 32 bits (`hi.imm`).]{.figure-caption}
 :::
 
-When reconstructing that 64-bit value in C, watch out for a classic systems-programming trap! In `struct bpf_insn`, `imm` is declared as a **signed** 32-bit integer (`__s32`). If bit 31 of `lo->imm` happens to be `1` (as in `0x89abcdef`), casting `lo->imm` directly to `uint64_t` in C **sign-extends** `1`s across all upper 32 bits (`0xffffffff89abcdef`), destroying your upper half when you `|` them together! Always cast to unsigned `uint32_t` first:
+* **Slot `i`**: Holds `code = 0x18`, target `dst_reg`, a 4-bit pseudo-relocation tag in `src_reg` (`0` for a plain 64-bit integer; `1` for `BPF_PSEUDO_MAP_FD` in Chapter 9), and bits `31..0` in `imm`.
+* **Slot `i + 1`**: Immediately follows with `code = 0x00`, `dst_reg = 0`, `src_reg = 0`, `off = 0`, and bits `63..32` in `imm`! Executing `LD_IMM64` advances `PC` by **`+2`** (`i -> i + 2`).
 
-```{.c snippet="code/ch04/decode_insn.c" region="reconstruct-imm64" location="code/ch04/decode_insn.c · decode_ld_imm64()" note="Cast signed __s32 imm to uint32_t first to prevent unwanted sign-extension"}
+::: {.aside}
+**Why Verifier logs skip a slot index**  
+Whenever you read a Verifier log and see instruction `2:` jump straight to `4:` (with no line `3:`), slot `2` was a two-slot `LD_IMM64` occupying both `insn[2]` and `insn[3]`.
+:::
+
+Watch out for one classic C trap when combining `lo->imm` and `hi->imm`: in `struct bpf_insn`, `imm` is a **signed** `__s32`. When bit 31 of `lo->imm` is `1` (as in `0x89abcdef`), casting `lo->imm` directly to `uint64_t` **sign-extends** `1`s across bits `63..32` (`0xffffffff89abcdef`), wiping out the upper half during `|`! Always cast to `uint32_t` first:
+
+```{.c snippet="code/ch04/decode_insn.c" region="reconstruct-imm64" location="code/ch04/decode_insn.c · decode_ld_imm64()" note="Cast signed __s32 imm to uint32_t first so bit 31 never sign-extends"}
 ```
 
 ---
 
-## 4.4 Hands-On: Decoding Four Live Instructions
+## 4.4 Hands-On: Decoding a Five-Slot Fragment
 
-Let’s put all three families and `LD_IMM64` side by side in `code/ch04/decode_insn.c` and watch their exact bytes in RAM.
+Let’s inspect all three families and `LD_IMM64` in `code/ch04/decode_insn.c`. Notice how `inspect_slot()` checks `code` before formatting Byte 1 so unused `0` nibbles (such as `src_reg = 0` on a `BPF_K` branch or companion slot `3`) are clearly labeled as unused rather than mistaken for reads of `R0`:
 
-First, we write a small helper that prints both the raw 8-byte hex layout and the unpacked struct fields for any slot:
-
-```{.c snippet="code/ch04/decode_insn.c" region="dump-one-insn" location="code/ch04/decode_insn.c · inspect_slot()" note="Print raw little-endian bytes alongside decoded opcode class, nibbles, off, and imm"}
+```{.c snippet="code/ch04/decode_insn.c" region="dump-one-insn" location="code/ch04/decode_insn.c · inspect_slot()" note="Print raw little-endian bytes and distinguish real R0 operands from unused 0 nibbles"}
 ```
 
-Then, inside `main()`, we build a five-slot `struct bpf_insn` array containing one `ALU64` register move (`r6 = r1`), one `STX` stack write (`*(u64 *)(r10 - 8) = r6`), one two-slot `LD_IMM64` (`r0 = 0x0123456789abcdef`), and one conditional `JMP` (`if r6 == 0 goto +1`):
+In `main()`, we construct a **5-slot decoding fragment** (`fragment[0..4]`—a slice of instructions for byte-level inspection, *not* a complete standalone program with an `exit` block):
 
-```{.c snippet="code/ch04/decode_insn.c" region="sample-insns" location="code/ch04/decode_insn.c · main()" note="Four common instruction kinds spanning five 8-byte struct bpf_insn slots"}
+```{.c snippet="code/ch04/decode_insn.c" region="sample-insns" location="code/ch04/decode_insn.c · main()" note="Four instruction encodings spanning five 8-byte struct bpf_insn slots"}
 ```
 
 Compile and run `make -C code/ch04 run` (no `sudo` required):
@@ -220,54 +229,56 @@ Compile and run `make -C code/ch04 run` (no `sudo` required):
 === Crafting eBPF Ch04: Inside a 64-Bit Instruction ===
 sizeof(struct bpf_insn) = 8 bytes (64 bits)
 
-insn[0] (r6 = r1):
-  raw bytes : bf  16  00 00  00 00 00 00
-  byte 0    : code = 0xbf -> class = BPF_ALU64 (0x07: 64-bit math on r0..r9)
-  byte 1    : 0x16 -> src_reg (hi nibble) = R1, dst_reg (lo nibble) = R6
-  bytes 2..3: off  = 0 (0x0000)
-  bytes 4..7: imm  = 0 (0x00000000)
+fragment[0] (r6 = r1):
+  raw bytes : bf 16 00 00 00 00 00 00
+  byte 0    : 0xbf -> BPF_ALU64 (0x07: 64-bit math on r0..r9)
+  byte 1    : 0x16 -> src=R1, dst=R6
+  bytes 2..3: off = 0 (0x0000)
+  bytes 4..7: imm = 0 (0x00000000)
 
-insn[1] (*(u64 *)(r10 - 8) = r6):
-  raw bytes : 7b  6a  f8 ff  00 00 00 00
-  byte 0    : code = 0x7b -> class = BPF_STX   (0x03: store src -> [dst + off])
-  byte 1    : 0x6a -> src_reg (hi nibble) = R6, dst_reg (lo nibble) = R10
-  bytes 2..3: off  = -8 (0xfff8)
-  bytes 4..7: imm  = 0 (0x00000000)
+fragment[1] (*(u64 *)(r10 - 8) = r6):
+  raw bytes : 7b 6a f8 ff 00 00 00 00
+  byte 0    : 0x7b -> BPF_STX   (0x03: store src -> [dst+off])
+  byte 1    : 0x6a -> src=R6, dst=R10
+  bytes 2..3: off = -8 (0xfff8)
+  bytes 4..7: imm = 0 (0x00000000)
 
-insn[2] (LD_IMM64 slot 1/2: r0 = 0x0123456789abcdef):
-  raw bytes : 18  00  00 00  ef cd ab 89
-  byte 0    : code = 0x18 -> class = BPF_LD    (0x00: special / wide load)
-  byte 1    : 0x00 -> src_reg (hi nibble) = R0, dst_reg (lo nibble) = R0
-  bytes 2..3: off  = 0 (0x0000)
-  bytes 4..7: imm  = -1985229329 (0x89abcdef)
+fragment[2] (LD_IMM64 slot 1/2: low 32b):
+  raw bytes : 18 00 00 00 ef cd ab 89
+  byte 0    : 0x18 -> BPF_LD    (0x00: wide / special load)
+  byte 1    : 0x00 -> src=0 (pseudo-tag=0), dst=R0
+  bytes 2..3: off = 0 (0x0000)
+  bytes 4..7: imm = -1985229329 (0x89abcdef)
 
-insn[3] (LD_IMM64 slot 2/2: upper 32 bits):
-  raw bytes : 00  00  00 00  67 45 23 01
-  byte 0    : code = 0x00 -> class = BPF_LD    (0x00: special / wide load)
-  byte 1    : 0x00 -> src_reg (hi nibble) = R0, dst_reg (lo nibble) = R0
-  bytes 2..3: off  = 0 (0x0000)
-  bytes 4..7: imm  = 19088743 (0x01234567)
+fragment[3] (LD_IMM64 slot 2/2: high 32b):
+  raw bytes : 00 00 00 00 67 45 23 01
+  byte 0    : 0x00 -> BPF_LD    (0x00: wide / special load)
+  byte 1    : 0x00 -> src=0 (unused), dst=0 (unused)
+  bytes 2..3: off = 0 (0x0000)
+  bytes 4..7: imm = 19088743 (0x01234567)
 
-insn[4] (if r6 == 0 goto +1):
-  raw bytes : 15  06  01 00  00 00 00 00
-  byte 0    : code = 0x15 -> class = BPF_JMP   (0x05: 64-bit jump / call / exit)
-  byte 1    : 0x06 -> src_reg (hi nibble) = R0, dst_reg (lo nibble) = R6
-  bytes 2..3: off  = 1 (0x0001)
-  bytes 4..7: imm  = 0 (0x00000000)
+fragment[4] (if r6 == 0 goto +1):
+  raw bytes : 15 06 01 00 00 00 00 00
+  byte 0    : 0x15 -> BPF_JMP   (0x05: 64-bit jump/call/exit)
+  byte 1    : 0x06 -> src=0 (unused, BPF_K), dst=R6
+  bytes 2..3: off = 1 (0x0001)
+  bytes 4..7: imm = 0 (0x00000000)
 
-Reconstructed 64-bit constant from insn[2..3]: 0x0123456789abcdef
-Jump target of insn[4] if r6 == 0: PC(4) + 1 + off(1) = insn[6]
+Reconstructed 64-bit constant : 0x0123456789abcdef
+Branch target of fragment[4]  : PC(4) + 1 + off(1) = slot 6
+                                (outside 5-slot fragment[0..4])
+PASS — All instruction decoding checks verified.
 ```
 
-Trace every single byte in that output against Figure 4.1—`bf 16`, `7b 6a f8 ff`, `18 00 00 00 ef cd ab 89`, `15 06 01 00`—and notice how raw eBPF bytecode is now plain, readable data.
+Trace `fragment[4]` closely: Byte 1 is `0x06`, where the low nibble names `dst=R6` and the high nibble is `0` because `BPF_K` compares `R6` against `imm = 0` rather than reading `R0`. And its taken-branch target (`4 + 1 + 1 = slot 6`) points two slots ahead into whatever instructions would follow this 5-slot slice in a larger program.
 
 ::: {.kernel-mirror}
-[Kernel Mirror · `include/uapi/linux/bpf.h` & `Documentation/bpf/standardization/instruction-set.rst`]{.kernel-mirror-title}
+[Kernel Mirror · `include/uapi/linux/bpf.h` & `kernel/bpf/verifier.c`]{.kernel-mirror-title}
 
-In the Linux kernel source tree:
+In the Linux 6.18 source tree:
 
-* `include/uapi/linux/bpf_common.h` defines the original 3-bit `BPF_CLASS`, `BPF_SIZE`, `BPF_MODE`, `BPF_OP`, and `BPF_SRC` bitmasks, while `include/uapi/linux/bpf.h` extends them with `BPF_ALU64`, `BPF_JMP32`, `BPF_DW`, `BPF_MOV`, signed comparisons (`BPF_JSGT`, …), `BPF_CALL`, `BPF_EXIT`, and `struct bpf_insn`.
-* In 2024, this exact 64-bit encoding became an official IETF Internet Standard (**RFC 9669**, *BPF Instruction Set Architecture*), mirrored word-for-word inside the kernel tree at `Documentation/bpf/standardization/instruction-set.rst`.
+* `include/uapi/linux/bpf_common.h` defines the classic `BPF_CLASS`, `BPF_SIZE`, `BPF_MODE`, `BPF_OP`, and `BPF_SRC` masks, while `include/uapi/linux/bpf.h` defines `struct bpf_insn` and modern classes (`BPF_ALU64`, `BPF_JMP32`, `BPF_MOV`, `BPF_CALL`, `BPF_EXIT`).
+* Inside `kernel/bpf/verifier.c`, `check_cfg()` validates jump targets (`PC + 1 + off`, or `PC + 1 + imm` for `BPF_JMP32 | BPF_JA`) and ensures unused fields and `LD_IMM64` companion slots obey RFC 9669, while `check_alu_op()` enforces load-time immediate division and shift checks.
 :::
 
 ---
@@ -275,14 +286,14 @@ In the Linux kernel source tree:
 ::: {.challenges-box}
 ## Challenges
 
-1. **Pencil-and-paper decode**: Before touching a compiler, decode these two 8-byte little-endian hex instructions by hand using Figure 4.1 and `/usr/include/linux/bpf.h`:
-   * Mystery A: `07 00 00 00 f6 ff ff ff` *(Hint: `0x07` = `0x00 | 0x00 | 0x07`, and what signed integer is `0xfffffff6`?)*
-   * Mystery B: `79 a0 f8 ff 00 00 00 00` *(Hint: check Byte 1’s `[src][dst]` nibbles `a0` and `0x79 = 0x60 | 0x18 | 0x01`!)*
-   Add both to `code/ch04/decode_insn.c` and run `make -C code/ch04 run` to check your hand decoding!
-2. **Trigger the sign-extension bug**: Inside `decode_ld_imm64()` in `code/ch04/decode_insn.c`, change `uint64_t low32 = (uint32_t)lo->imm;` to `uint64_t low32 = (uint64_t)lo->imm;` (removing the intermediate `uint32_t` cast). Recompile and run `make -C code/ch04 run`. What corrupted 64-bit hex constant prints out, and why?
-3. **Jump arithmetic**: Suppose `insn[7]` is an unconditional jump (`BPF_JMP | BPF_JA`, `code = 0x05`).
-   * What value of `off` jumps backward to `insn[4]`?
-   * What value of `off` jumps straight back onto `insn[7]` itself (an infinite one-instruction loop)?
+1. **Pencil-and-paper decode**: Decode these two 8-byte little-endian hex instructions by hand using Figures 4.1–4.2 and Appendix A1:
+   * Mystery A: `07 00 00 00 f6 ff ff ff` *(Hint: `0x07 = 0x00 | 0x00 | 0x07`; is `src_reg` used or unused when Bit 3 is `BPF_K`, and what signed 32-bit integer is `0xfffffff6`?)*
+   * Mystery B: `79 a0 f8 ff 00 00 00 00` *(Hint: check Byte 1’s little-endian `[src][dst]` nibbles `a0` and `0x79 = 0x60 | 0x18 | 0x01`.)*
+   Add both slots to `code/ch04/decode_insn.c` and run `make -C code/ch04 run` to check your answer.
+2. **Trigger the sign-extension bug**: In `decode_ld_imm64()` (`code/ch04/decode_insn.c`), change `uint64_t low32 = (uint32_t)lo->imm;` to `uint64_t low32 = (uint64_t)lo->imm;`. Recompile and run: confirm the self-check exits with `[FAIL]` and explain why the reconstructed hex constant became `0xffffffff89abcdef`.
+3. **Jump targets & standalone-program check**:
+   * Suppose slot `7` holds an unconditional jump (`BPF_JMP | BPF_JA`, `code = 0x05`). What 16-bit `off` jumps backward to slot `4`, and what `off` jumps onto slot `7` itself? How would those fields change if encoded as CPUv4 `BPF_JMP32 | BPF_JA` (`code = 0x06`)?
+   * What happens if you submit `decode_insn.c`’s 5-slot `fragment[0..4]` directly to `BPF_PROG_LOAD` as if it were a complete program? *(Check `fragment[4]`’s branch target `slot 6` against `insn_cnt = 5`, and check whether `fragment[]` ends with `BPF_EXIT`—Linux 6.18 rejects it at `check_cfg()` with `jump out of range from insn 4 to 6`!)*
 :::
 
 ::: {.design-note}
@@ -290,47 +301,43 @@ In the Linux kernel source tree:
 
 ## Fixed-Width Slots, Unaligned Jumps, and JIT Spraying
 
-Compare eBPF’s instruction encoding against the **x86-64 CPU** probably running your laptop right now.
+Compare eBPF’s instruction encoding against the **x86-64 CPU** running most servers and laptops.
 
-x86-64 uses a **variable-length instruction encoding**: a return instruction (`ret`, `0xc3`) is **1 byte** long, a register move (`mov %rdi, %rbx`) is **3 bytes** long, and loading a 64-bit constant with prefixes can stretch up to **15 bytes** long! By contrast, eBPF (much like ARM64 and RISC-V, which use fixed 4-byte instructions) puts instructions on a **strict 8-byte grid** (`struct bpf_insn[]`), with `LD_IMM64` occupying exactly two 8-byte grid squares.
+x86-64 uses a **variable-length byte encoding**: `ret` (`0xc3`) is **1 byte**, `mov %rdi, %rbx` is **3 bytes**, and an instruction with prefixes and an immediate can stretch up to **15 bytes**. By contrast, eBPF places every instruction on a **fixed 8-byte slot grid** (`struct bpf_insn[]`), with `LD_IMM64` occupying two adjacent 8-byte slots.
 
-Why is a fixed-width instruction grid so helpful when you have to verify untrusted code inside an OS kernel—and where might an attacker still try to bypass it?
+Why does a fixed-width slot grid matter for in-kernel static verification—and what happens when the JIT translates those fixed slots back into variable-length x86-64 bytes?
 
-### Why x86-64’s variable-length bytes make static verification hard
+### Why variable-length byte streams complicate static verification
 
-On x86-64, because an instruction can start at *any* byte address, jumping **two bytes into the middle** of a valid 10-byte instruction causes the CPU to read the remaining bytes as completely different, unintended instructions! Security exploits often chain together small unintended instruction suffixes (*Return-Oriented Programming*, or ROP gadgets) hidden inside normal library code.
+On x86-64, because instructions start at arbitrary byte addresses, jumping **into the middle** of a valid multi-byte instruction causes the CPU to decode the trailing bytes as a completely different instruction stream—the basis of classic *Return-Oriented Programming* (ROP) gadgets.
 
-In eBPF, **it is impossible to jump to an unaligned byte offset**. Jump offsets (`off`) count **8-byte `struct bpf_insn` array elements**, not bytes! An array of $N$ slots has at most $N$ possible instruction boundaries, so `kernel/bpf/verifier.c` can build the entire control-flow graph in one fast pass over the array.
+In eBPF bytecode, **unaligned byte jumps cannot even be expressed**. Jump offsets (`off`, or `imm` in `JMP32 | JA`) count **8-byte `struct bpf_insn` slots**, never bytes. A program of $N$ slots has at most $N$ addressable positions, letting `check_cfg()` in `kernel/bpf/verifier.c` validate every control-flow edge in a single linear pass.
 
 ::: {.inline-aside}
-**Aside · What if someone jumps onto the second half of `LD_IMM64`?** Look back at `insn[2..3]` in our experiment: `insn[3]` is the companion slot holding the upper 32 bits of `0x0123456789abcdef` (`code = 0x00`). What if an attacker sets a jump’s `off` so it lands directly on `insn[3]` instead of `insn[2]`?! Inside `kernel/bpf/verifier.c`, `check_cfg()` explicitly checks every jump destination: any jump landing on the second slot of an `LD_IMM64`—or executing `code = 0x00` standalone—is immediately rejected as an invalid instruction!
+**Aside · What if a branch targets the second slot of `LD_IMM64`?** Look back at `fragment[2..3]`: `fragment[3]` is the companion upper-32-bit slot (`code = 0x00`). If a program sets a jump offset to land directly on `fragment[3]` instead of `fragment[2]`, `check_cfg()` detects a jump into the interior of a wide instruction (or an invalid `0x00` opcode) and rejects the program immediately.
 :::
 
-### When fixed-width eBPF turns into variable-length x86-64: JIT Spraying!
+### When fixed-width eBPF turns into variable-length x86-64: JIT Spraying
 
-Here is an important security subtlety.
+Inside eBPF bytecode, jumping into the middle of `imm` is impossible. **Wait—what happens at Stop 5B on our Chapter 2 map, after the x86-64 JIT translates verified eBPF slots into native x86-64 machine code?**
 
-Inside eBPF bytecode, jumping into the middle of an `imm` constant is impossible. **Wait—what happens at Stop 5B on our Chapter 2 map, after the x86-64 JIT compiler translates our eBPF bytecode into native x86-64 machine code?!**
-
-Suppose an attacker loads a completely legal eBPF program filled with dozens of `r0 = 0x90c3...` immediate constants:
+Suppose an attacker submits a legal eBPF program packed with dozens of `r0 = 0x...` immediate constants:
 
 ```text
-r0 = 0x...   // attacker-chosen 32-bit immediate bytes!
-r1 = 0x...   // more attacker-chosen 32-bit immediate bytes!
+r0 = 0x...   // attacker-chosen 32-bit immediate bytes
+r1 = 0x...   // more attacker-chosen 32-bit immediate bytes
 ```
 
-That program does harmless math, so **the Verifier approves it**! Then the x86-64 JIT emits native x86-64 machine instructions (`mov $0x..., %eax`) into executable Ring 0 kernel memory—placing the attacker’s raw 4-byte `imm` constants directly inside executable x86-64 code pages! If the attacker later triggers a *separate* memory-corruption bug elsewhere in a buggy kernel driver and redirects the CPU’s instruction pointer into the middle of one of those JIT-compiled constant bytes, the x86-64 CPU executes the attacker’s hidden machine code!
+That program performs valid arithmetic and returns a valid register, so **the Verifier approves it**. Then the x86-64 JIT emits native `mov $0x..., %eax` instructions into executable Ring 0 pages—embedding the attacker’s chosen 4-byte constants verbatim inside executable x86-64 memory! If the attacker later exploits a *separate* memory-corruption bug elsewhere in a kernel driver to redirect `%rip` into the middle of one of those JITted immediate fields, the x86-64 CPU executes the attacker’s embedded bytes.
 
-This classic attack is known as **JIT Spraying** (originally demonstrated against browser JavaScript/Flash JITs by Dionysus Blazakis at WOOT ’10, and later adapted to kernel BPF JITs).
+This technique is called **JIT Spraying** (introduced against browser JITs by Dionysus Blazakis at WOOT ’10 and later studied on kernel BPF JITs).
 
-How does Linux defend against JIT Spraying? Open **`kernel/bpf/core.c`** and search for **`bpf_jit_blind_constants()`** (*constant blinding*, controlled by `/proc/sys/net/core/bpf_jit_harden`). Before handing an untrusted program to the JIT, the kernel generates a fresh **32-bit random number `R`** and rewrites every immediate constant `C` into two instructions using XOR:
+Linux defends against JIT Spraying with **constant blinding** (`bpf_jit_blind_constants()` in **`kernel/bpf/core.c`**, controlled by `/proc/sys/net/core/bpf_jit_harden`). Before JIT compilation, the kernel draws a fresh **32-bit random mask `R`** per constant and rewrites loading `C` into two instructions:
 
-1. Load **`C ^ R`** into a temporary scratch register (so the attacker’s chosen bytes `C` *never appear anywhere in executable RAM*—only randomized bytes `C ^ R`!).
-2. `XOR` that register with **`R`** at runtime (`(C ^ R) ^ R == C`) to recover the exact original constant!
-
-Understanding those four bytes of `imm` took us straight from simple little-endian hex all the way to `bpf_jit_blind_constants()` inside `kernel/bpf/core.c`.
+1. Load **`C ^ R`** into a register (so the attacker’s raw bytes `C` never appear in executable memory—only randomized bytes `C ^ R`).
+2. `XOR` that register with **`R`** at runtime (`(C ^ R) ^ R == C`) to recover the original value `C`.
 
 ---
 
-Now that we can decode any 8-byte (or 16-byte) instruction by hand, doing hex arithmetic in our heads for whole programs would get tiring fast. Before we cross into Part II and start feeding hand-crafted programs to the live Linux kernel, let’s spend **Chapter 5 (*Reading Bytecode: A Tiny Disassembler*)** writing clean C instruction-builder macros and a 150-line table-driven disassembler—turning raw `struct bpf_insn` arrays into crisp, readable assembly text!
+Decoding five slots by hand is fun once; doing hex math in your head across twenty-instruction programs in Part II would get tiring quickly. Next, in **Chapter 5 (*Reading Bytecode: A Tiny Disassembler*)**, we write clean C instruction-builder macros and a compact table-driven disassembler—turning raw `struct bpf_insn` arrays into readable assembly lines.
 :::

@@ -25,15 +25,21 @@ For decades, putting custom code into Linux left you with two painful choices:
 1. **Modify the kernel source tree and reboot.** Fine if you are developing an OS in a lab; impossible on thousands of live production servers that cannot afford downtime.
 2. **Load a kernel module (`.ko`).** Linux lets administrators plug compiled C code straight into the running kernel at runtime. It runs at full hardware speed—but without a safety net.
 
-Think about what happens when an ordinary C program in **User Space** reads a `NULL` pointer or writes past the end of an array. The CPU’s memory hardware catches the bad address, the kernel stops that one buggy process with a `Segmentation fault`, and your browser, your database, and the rest of the machine keep running normally.
+Think about what happens when an ordinary C program in **User Space** has a memory bug. In C, reading or writing past the end of an array is **undefined behavior**: the CPU’s memory management unit (**MMU**) enforces virtual-memory **page permissions**, not individual C array bounds! If an out-of-bounds write still lands inside a writable page of that process, it can silently overwrite neighboring variables in that process. If a bad pointer (such as `NULL`) reaches an unmapped or read-only page, the MMU traps into the kernel, which stops that single process with a `Segmentation fault`. Either way, hardware page tables contain the damage inside that one process—your browser, your database, and the rest of the system keep running.
 
-Inside the **Kernel**, *no higher layer can catch your mistake*. Kernel code shares one giant, unprotected address space with every driver, filesystem, and password buffer on the machine. One null-pointer read, one accidental infinite loop, or one forgotten lock inside a kernel module freezes the entire computer on the spot—a **Kernel Panic**.
+Inside the **Kernel**, no separate process boundary isolates your code from the rest of the operating system. Kernel modules share one address space with device drivers, filesystem caches, and credential structures. An out-of-bounds write can silently corrupt unrelated kernel memory, while an invalid memory fault, stuck lock, or endless loop can trigger a **Kernel Oops** (killing the current task while potentially leaving locks or data structures inconsistent), freeze a CPU, or halt the whole machine in a **Kernel Panic** (depending on the fault context and settings like `kernel.panic_on_oops`).
 
-**Linux eBPF** was created to solve this problem.
+**Linux eBPF** was created to offer a safer path into Ring 0, contrasted in Figure 1.1.
 
-Here is the core idea of eBPF in one sentence: **what if user space could hand the running kernel a small binary program, and—before executing a single instruction—a strict checker inside the kernel inspected every possible path through that program to prove it can never crash, never touch forbidden memory, and never loop forever?**
+::: {.book-figure}
+![](../assets/ch01-ring3-vs-ring0.svg)
 
-Once that checker—called **the Verifier**—approves the program, a second component inside the kernel—**the Just-in-Time (JIT) compiler**—translates those checked instructions directly into native CPU machine code. Your logic now runs inside Ring 0 at near-native C speed, with zero reboot and zero risk of crashing the machine.
+[Figure 1.1 — Two paths into Ring 0: a raw kernel module (`.ko`) runs directly inside shared kernel memory without static checks, whereas eBPF bytecode must pass the Verifier’s static safety model before the JIT compiler translates it to native machine code.]{.figure-caption}
+:::
+
+Here is the core idea of eBPF in one sentence: **what if user space could hand the running kernel a small binary program, and—before executing a single instruction—a static checker inside the kernel inspected the program’s control-flow and data paths to verify strict safety rules (bounded execution, initialized register reads, and checked memory accesses)?**
+
+Once that checker—called **the Verifier**—approves the program against its safety model, a second component inside the kernel—**the Just-in-Time (JIT) compiler**—translates those verified instructions into native CPU machine code. Your logic runs inside Ring 0 at near-native C speed without rebooting—reducing crash risks to a well-defined **trusted computing base** (the correctness of the Verifier, JIT compiler, kernel helpers, and CPU hardware, whose edge cases we will study in Sections 1.1.3 and Chapter 6).
 
 ---
 
@@ -120,7 +126,7 @@ How does a normal C program ask the Linux kernel to do something? Through a **sy
 
 Nearly everything in eBPF—loading a program, creating a data table, testing bytecode—goes through a single Linux system call named **`bpf()`**. Because `glibc` does not ship a built-in C wrapper function for `bpf()`, we write our own three-line helper using `<sys/syscall.h>` and the constant `__NR_bpf`:
 
-```{.c snippet="code/ch01/knock_bpf.c" region="sys-bpf-wrapper" location="code/ch01/knock_bpf.c" note="Direct __NR_bpf system-call wrapper without any external library"}
+```{.c snippet="code/ch01/knock_bpf.c" region="sys-bpf-wrapper" location="code/ch01/knock_bpf.c · sys_bpf()" note="Direct __NR_bpf system-call wrapper without any external library"}
 ```
 
 That function takes three arguments: *what command* we want (`cmd`, such as “load a program”), a pointer to a C `union` holding the command’s parameters (`attr`), and `sizeof(*attr)`.
@@ -150,15 +156,24 @@ Don’t worry about `BPF_ALU64 | BPF_MOV | BPF_K` yet; it is simply a numeric op
 
 ### Ingredient 3: Loading, reading the Verifier’s diary, and running
 
-Now we fill out the kernel’s parameter form (`union bpf_attr`) and call `sys_bpf(BPF_PROG_LOAD, ...)`. Notice two neat details in the snippet below:
+Now we fill out the kernel’s parameter form (`union bpf_attr`) and make two system calls (`BPF_PROG_LOAD` followed by `BPF_PROG_TEST_RUN`), mapped out in Figure 1.2:
 
-* **Asking the Verifier to show its work**: We pass a plain `char log_buf[4096]` buffer and set `log_level = 2`. As the kernel Verifier inspects our two instructions, it writes a human-readable trace of its reasoning straight into our `log_buf`!
-* **Getting back a file descriptor (`prog_fd`)**: In Unix and Linux, almost every active kernel resource is handed back to user space as a small non-negative integer called a **file descriptor** (`0` is standard input, `1` is standard output, `3` might be an open file). When the Verifier approves our eBPF program, `sys_bpf()` returns a fresh file descriptor—say, `3`—representing our live, verified program sitting inside kernel memory! We can pass that `prog_fd` to another command (`BPF_PROG_TEST_RUN`) to execute our program inside Ring 0 and read back `R0`, then call ordinary `close(prog_fd)` when we are done.
+::: {.book-figure}
+![](../assets/ch01-first-knock.svg)
+
+[Figure 1.2 — Our 16-byte round-trip in `knock_bpf.c`: ① `BPF_PROG_LOAD` verifies the two 8-byte slots (`0xb7`, `0x95`), writes its trace into `log_buf`, and returns `prog_fd = 3`; ② `BPF_PROG_TEST_RUN` executes `prog_fd` on a 14-byte placeholder frame and copies the 32-bit return value (`42`) into `test.retval`.]{.figure-caption}
+:::
+
+Notice three concrete details in the snippet below:
+
+* **Choosing a program type (`BPF_PROG_TYPE_SOCKET_FILTER`)**: Every eBPF program declares *which kernel hook* it targets—and **the program type defines what `R0`’s return value means!** When attached to a real network socket, a `SOCKET_FILTER` return value of `42` means *"keep at most the first 42 bytes of this packet"* (`0` drops the packet). Later in Chapter 7, an `XDP` program’s return value will instead mean an action code (`1 = XDP_DROP`, `2 = XDP_PASS`).
+* **Asking the Verifier to show its work (`log_level = 2`)**: We pass a `char log_buf[4096]` buffer with `log_level = 2` so the Verifier writes a readable step-by-step trace of its reasoning into `log_buf`.
+* **Testing via a file descriptor (`prog_fd`) and a 14-byte frame**: When approved, `sys_bpf()` returns an integer **file descriptor** (say `3`) representing our loaded program in kernel RAM. Passing `prog_fd` and a minimal 14-byte Ethernet header placeholder (`dummy_pkt[14]`) to `BPF_PROG_TEST_RUN` runs our program once in Ring 0 without attaching it to a live socket, placing the raw 32-bit return value (`42`) into `run_attr.test.retval`!
 
 ```{.c snippet="code/ch01/knock_bpf.c" region="prog-load-and-run" location="code/ch01/knock_bpf.c · main()" note="Submit our 16 bytes via BPF_PROG_LOAD and test-run them in Ring 0"}
 ```
 
-Let’s compile and run it right now with `make -C code/ch01 run`:
+Let’s compile and run it as an ordinary user first with `make -C code/ch01 run`:
 
 ```text
 === Crafting eBPF Ch01: Knocking on sys_bpf() ===
@@ -172,38 +187,47 @@ Let’s compile and run it right now with `make -C code/ch01 run`:
 
 [3] Calling syscall(__NR_bpf, BPF_PROG_LOAD, ...)...
     Result: rejected with errno = 1 (Operation not permitted)
-    -> Stopped at the gate! Unprivileged eBPF is disabled (needs CAP_BPF).
-    -> Hint: run `sudo ./code/ch01/knock_bpf` to open the gate.
+    -> SKIP: permission denied before verification (depends on unprivileged_bpf_disabled, CAP_BPF, or container policy).
+    -> Hint: run `sudo ./code/ch01/knock_bpf` to load and run.
 ```
 
 ::: {.aside}
-**Why did we need `sudo`?**  
-Because eBPF runs inside Ring 0, modern Linux distributions restrict loading eBPF programs to privileged administrators by default (controlled by a kernel setting named `kernel.unprivileged_bpf_disabled = 2`). We will see the full security story behind that switch in Part II.
+**What `EPERM` tells you**  
+`errno = 1` (`EPERM`) only confirms that the kernel refused the operation. On most modern Linux hosts, `kernel.unprivileged_bpf_disabled = 2` requires `CAP_BPF` (or `sudo`), though container `seccomp` or LSM security policies can also return `EPERM`. We unpack Linux capabilities in Chapter 6.
 :::
 
 Look at `[2] Raw Bytecode`: there is `b7` (move immediate), `2a 00 00 00` (`42` stored in little-endian byte order, least-significant byte first), and `95` (`exit`). Sixteen bytes, nothing hidden!
 
-When we run as an ordinary user, the kernel’s front-door permission check returns `EPERM (Operation not permitted)`. Now run `sudo ./code/ch01/knock_bpf` with root privileges, and look at what the kernel prints back:
+Now run `sudo ./code/ch01/knock_bpf` on Linux 6.18 and look at the live kernel transcript:
 
 ```text
-    Success! Kernel verified our bytecode and returned prog_fd = 3
+    PASS — Kernel verified our bytecode and returned prog_fd = 3
 
 --- Kernel Verifier Log (log_level=2) ---
+func#0 @0
+Live regs before insn:
+      0: .......... (b7) r0 = 42
+      1: 0......... (95) exit
 0: R1=ctx() R10=fp0
-0: (b7) r0 = 42                       ; R0_w=42
+0: (b7) r0 = 42                       ; R0=42
 1: (95) exit
 processed 2 insns (limit 1000000) max_states_per_insn 0 total_states 0 peak_states 0 mark_read 0
 -----------------------------------------
 
-[4] Executed inside Linux Kernel! Return value (R0) = 42
+[4] PASS — Executed in Ring 0! 32-bit test.retval (R0) = 42
 ```
 
-Read those four lines inside the Verifier log slowly—you are reading the live thoughts of `kernel/bpf/verifier.c`!
+::: {.aside}
+**Linux 5.x vs. Linux 6.x log lines**  
+On Linux 6.x, `log_level = 2` begins with `func#0 @0` and a `Live regs before insn:` summary table, and prints `; R0=42` inline. On older Linux 5.x kernels, that header is absent and the state line prints `R0_w=42` (`_w` marked registers written by the instruction).
+:::
 
-1. Before instruction `0`, the Verifier notes which registers already hold valid values (`R1=ctx()`, an input context pointer, and `R10=fp0`, the stack frame pointer—we will meet both in Chapter 3). Every other register, including `R0`, is currently uninitialized!
-2. At instruction `0: (b7) r0 = 42`, the Verifier simulates the move and updates its tracked state for `R0`: **`R0_w=42`** (“register `R0` now holds the constant `42`”).
-3. At instruction `1: (95) exit`, the Verifier checks that `R0` holds a valid return number (it does: `42`!) and approves the program after checking `2` instructions out of its `1,000,000`-instruction safety budget.
-4. Finally, `BPF_PROG_TEST_RUN` executes our compiled code inside the Linux kernel and hands `42` back to our terminal.
+Read those lines inside the Verifier log slowly—you are reading the live thoughts of `kernel/bpf/verifier.c`:
+
+1. **`func#0 @0` and `Live regs before insn:`**: First, Linux 6.x summarizes which registers each instruction *needs to read* (`..........` on instruction `0` means `r0 = 42` reads no input registers; `0.........` on instruction `1` means `exit` reads register `R0`!).
+2. **`0: R1=ctx() R10=fp0`**: Before instruction `0` runs, only two registers hold valid values: `R1=ctx()` (the input packet/context pointer) and `R10=fp0` (the stack frame pointer—we meet both in Chapter 3). Every other register, including `R0`, starts uninitialized!
+3. **`0: (b7) r0 = 42 ; R0=42`**: The Verifier simulates our move and records that `R0` now holds the exact constant `42`.
+4. **`1: (95) exit` and `processed 2 insns`**: At `exit`, the Verifier confirms `R0` holds an initialized scalar value (`42`) and approves the program after simulating `2` instructions out of its `1,000,000`-instruction load-time verification budget. Finally, `BPF_PROG_TEST_RUN` executes the compiled program inside Ring 0 and returns `test.retval = 42`!
 
 ::: {.kernel-mirror}
 [Kernel Mirror · `kernel/bpf/syscall.c` → `kernel/bpf/verifier.c`]{.kernel-mirror-title}
@@ -222,9 +246,9 @@ No black-box frameworks, no hidden headers—in sixty lines of plain C, you just
 ::: {.challenges-box}
 ## Challenges
 
-1. **Read the live log**: Build and run `code/ch01/knock_bpf.c` (`make -C code/ch01 run`), then run `sudo ./code/ch01/knock_bpf`. Look closely at `R0_w=42` on line 2 of the Verifier log versus `R1=ctx()` on line 1. Notice that `R0` gained a `_w` suffix right after instruction `0` wrote to it (in Linux 5.x logs; modern Linux 6.x prints `; R0=42`). What did `_w` indicate?
-2. **Trigger your first Verifier rejection**: In `code/ch01/knock_bpf.c`, comment out the first instruction (`r0 = 42`) so `prog[]` contains only a single `BPF_JMP | BPF_EXIT` instruction. Recompile and run with `sudo`. What exact error message does the Verifier print into `log_buf`? Why would letting an eBPF program return an uninitialized register `R0` to user space be a security leak? *(Hint: what might still be sitting inside a CPU register inside Ring 0?)*
-3. **Spot two’s-complement bytes**: Change `.imm = 42` in `knock_bpf.c` to `.imm = -1`, recompile, and run `make -C code/ch01 run` (no `sudo` needed to inspect the hex dump). How do the last four bytes of `insn[0]` change? Then run with `sudo`—what unsigned 32-bit return value does `BPF_PROG_TEST_RUN` print?
+1. **Decode `Live regs before insn:`**: Build and run `sudo ./code/ch01/knock_bpf` and inspect the 10-character dot string printed before each instruction (`0: ..........` vs. `1: 0.........`). There are ten positions (`0` through `9`, one for each register `R0`–`R9`). Add a middle instruction `{ .code = BPF_ALU64 | BPF_ADD | BPF_K, .dst_reg = BPF_REG_0, .imm = 8 }` (`r0 += 8`) between `r0 = 42` and `exit`, recompile, and run under `sudo`. Which dot turns into `0` before your new `r0 += 8` instruction, and what does `test.retval` become?
+2. **Trigger your first Verifier rejection**: In `code/ch01/knock_bpf.c`, comment out the first instruction (`r0 = 42`) so `prog[]` contains only a single `BPF_JMP | BPF_EXIT` instruction. Recompile and run with `sudo`. Confirm that `knock_bpf` exits with status `1`, inspect the exact error message in `log_buf` (`R0 !read_ok`), and explain why letting an eBPF program return an uninitialized register `R0` to user space would leak private Ring 0 data!
+3. **Spot two’s-complement bytes**: Restore `insn[0]` and change `.imm = 42` to `.imm = -1`. Run `make -C code/ch01 run` (no `sudo` needed for `[2] Raw Bytecode`): how do the last four bytes of `insn[0]` change? Then run with `sudo`—what unsigned 32-bit `test.retval` does `BPF_PROG_TEST_RUN` print, and what would returning `0xffffffff` mean if attached as a live `SOCKET_FILTER`?
 :::
 
 ::: {.design-note}

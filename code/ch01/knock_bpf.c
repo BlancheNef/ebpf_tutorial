@@ -23,6 +23,10 @@ int main(void) {
            sizeof(struct bpf_insn));
     printf("    sizeof(union bpf_attr)  = %zu bytes\n",
            sizeof(union bpf_attr));
+    if (sizeof(struct bpf_insn) != 8) {
+        fprintf(stderr, "    [FAIL] Expected 8-byte struct bpf_insn!\n");
+        return 1;
+    }
 
     //> snippet: raw-bytecode
     /*
@@ -48,8 +52,9 @@ int main(void) {
     };
     //< snippet: raw-bytecode
 
+    size_t insn_cnt = sizeof(prog) / sizeof(prog[0]);
     printf("\n[2] Raw Bytecode (%zu instructions, %zu bytes):\n",
-           sizeof(prog) / sizeof(prog[0]), sizeof(prog));
+           insn_cnt, sizeof(prog));
     const uint8_t *bytes = (const uint8_t *)prog;
     for (size_t i = 0; i < sizeof(prog); i++) {
         if (i % 8 == 0) printf("    insn[%zu]: ", i / 8);
@@ -65,7 +70,7 @@ int main(void) {
     union bpf_attr load_attr;
     memset(&load_attr, 0, sizeof(load_attr));
     load_attr.prog_type = BPF_PROG_TYPE_SOCKET_FILTER;
-    load_attr.insn_cnt  = (uint32_t)(sizeof(prog) / sizeof(prog[0]));
+    load_attr.insn_cnt  = (uint32_t)insn_cnt;
     load_attr.insns     = (uint64_t)(uintptr_t)prog;
     load_attr.license   = (uint64_t)(uintptr_t)"GPL";
     load_attr.log_level = 2;
@@ -77,36 +82,45 @@ int main(void) {
     if (prog_fd < 0) {
         int err = errno;
         printf("    Result: rejected with errno = %d (%s)\n", err, strerror(err));
-        if (err == EPERM) {
-            printf("    -> Stopped at the gate! Unprivileged eBPF is disabled (needs CAP_BPF).\n");
-            printf("    -> Hint: run `sudo ./code/ch01/knock_bpf` to open the gate.\n");
+        if (err == EPERM && log_buf[0] == '\0') {
+            printf("    -> SKIP: permission denied before verification (depends on "
+                   "unprivileged_bpf_disabled, CAP_BPF, or container policy).\n");
+            printf("    -> Hint: run `sudo ./code/ch01/knock_bpf` to load and run.\n");
+            return 0;
         }
         if (log_buf[0] != '\0') {
             printf("\n--- Verifier Log ---\n%s--------------------\n", log_buf);
         }
-        return 0;
+        return 1;
     }
 
-    printf("    Success! Kernel verified our bytecode and returned prog_fd = %d\n", prog_fd);
+    printf("    PASS — Kernel verified our bytecode and returned prog_fd = %d\n", prog_fd);
     printf("\n--- Kernel Verifier Log (log_level=2) ---\n%s-----------------------------------------\n",
            log_buf);
 
-    /* Execute our verified bytecode inside Ring 0 via BPF_PROG_TEST_RUN. */
-    uint8_t dummy_pkt[14] = {0}; /* Minimum Ethernet frame placeholder */
+    /* Test-run in Ring 0 with a 14-byte Ethernet header placeholder. */
+    uint8_t dummy_pkt[14] = {0};
     union bpf_attr run_attr;
     memset(&run_attr, 0, sizeof(run_attr));
     run_attr.test.prog_fd = (uint32_t)prog_fd;
     run_attr.test.data_in = (uint64_t)(uintptr_t)dummy_pkt;
     run_attr.test.data_size_in = sizeof(dummy_pkt);
 
-    if (sys_bpf(BPF_PROG_TEST_RUN, &run_attr, sizeof(run_attr)) == 0) {
-        printf("\n[4] Executed inside Linux Kernel! Return value (R0) = %u\n",
-               run_attr.test.retval);
-    } else {
-        printf("\n[4] BPF_PROG_TEST_RUN failed: %s\n", strerror(errno));
+    int run_rc = sys_bpf(BPF_PROG_TEST_RUN, &run_attr, sizeof(run_attr));
+    close(prog_fd);
+    if (run_rc < 0) {
+        fprintf(stderr, "\n[4] [FAIL] BPF_PROG_TEST_RUN failed: %s\n", strerror(errno));
+        return 1;
     }
 
-    close(prog_fd);
+    uint32_t expected_ret = (uint32_t)prog[0].imm;
+    if (insn_cnt < 2 || run_attr.test.retval != expected_ret) {
+        fprintf(stderr, "\n[4] [FAIL] test.retval = %u (expected %u)\n",
+                run_attr.test.retval, expected_ret);
+        return 1;
+    }
+    printf("\n[4] PASS — Executed in Ring 0! 32-bit test.retval (R0) = %u\n",
+           run_attr.test.retval);
     //< snippet: prog-load-and-run
     return 0;
 }

@@ -42,7 +42,7 @@
 //< snippet: macro-alu-mov
 
 //> snippet: macro-mem-ldimm64
-/* Standard `[reg + off]` loads & stores (BPF_B, BPF_H, BPF_W, BPF_DW) */
+/* Standard [reg + off] loads & stores (B, H, W, DW) */
 #define BPF_LDX_MEM(SIZE, DST, SRC, OFF)                         \
     ((struct bpf_insn){                                          \
         .code = BPF_LDX | BPF_SIZE(SIZE) | BPF_MEM,              \
@@ -82,7 +82,8 @@
 #define BPF_ATOMIC_OP(SIZE, OP, DST, SRC, OFF)                   \
     ((struct bpf_insn){                                          \
         .code = BPF_STX | BPF_SIZE(SIZE) | BPF_ATOMIC,           \
-        .dst_reg = (DST), .src_reg = (SRC), .off = (OFF), .imm = (OP) })
+        .dst_reg = (DST), .src_reg = (SRC),                      \
+        .off = (OFF), .imm = (OP) })
 //< snippet: macro-atomic
 
 //> snippet: macro-jmp-call

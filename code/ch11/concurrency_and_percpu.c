@@ -13,7 +13,6 @@
 #define MAX_WORKERS     8
 #define RUNS_PER_WORKER 250000U
 
-//> snippet: counter-progs
 /* Build an 11- or 12-slot XDP counter program:
  * - `use_atomic == false`: plain read-add-write (`r1 = [r0]; r1 += 1; [r0] = r1`)
  * - `use_atomic == true` : single atomic add (`r1 = 1; lock *(u64 *)(r0 + 0) += r1`) */
@@ -28,22 +27,26 @@ static size_t build_counter_prog(struct bpf_insn out[12], int map_fd, bool use_a
     out[n++] = ld_map[1];                                     /*  4: (wide slot 2)   */
     out[n++] = BPF_EMIT_CALL(BPF_FUNC_map_lookup_elem);       /*  5: R0 = &val / 0   */
 
+    //> snippet: counter-progs
     if (!use_atomic) {
-        out[n++] = BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 4);     /*  6: if !r0 -> exit  */
+        /* 6: if r0 == 0 goto exit (skip 4 slots to slot 11) */
+        out[n++] = BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 4);
         out[n++] = BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_0, 0);
         out[n++] = BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, 1);
         out[n++] = BPF_STX_MEM(BPF_DW, BPF_REG_0, BPF_REG_1, 0);
     } else {
-        out[n++] = BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 3);     /*  6: if !r0 -> exit  */
+        /* 6: if r0 == 0 goto exit (skip 3 slots to slot 10) */
+        out[n++] = BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 3);
         out[n++] = BPF_MOV64_IMM(BPF_REG_1, 1);
-        out[n++] = BPF_ATOMIC_OP(BPF_DW, BPF_ADD, BPF_REG_0, BPF_REG_1, 0);
+        out[n++] = BPF_ATOMIC_OP(BPF_DW, BPF_ADD,
+                                 BPF_REG_0, BPF_REG_1, 0);
     }
+    //< snippet: counter-progs
 
     out[n++] = BPF_MOV64_IMM(BPF_REG_0, XDP_PASS);
     out[n++] = BPF_EXIT_INSN();
     return n;
 }
-//< snippet: counter-progs
 
 struct start_gate {
     pthread_mutex_t mu;
@@ -73,6 +76,7 @@ static void *hammer_ring0_worker(void *arg) {
     CPU_SET(w->cpu_id, &cpuset);
     int aff_err = (sched_setaffinity(0, sizeof(cpuset), &cpuset) < 0) ? errno : 0;
 
+    //> snippet: worker-start-gate
     pthread_mutex_lock(&g->mu);
     g->ready_cnt++;
     pthread_cond_broadcast(&g->cv);
@@ -82,20 +86,17 @@ static void *hammer_ring0_worker(void *arg) {
     bool should_abort = g->abort;
     pthread_mutex_unlock(&g->mu);
 
-    if (should_abort) {
+    if (should_abort || aff_err != 0) {
         w->rc = -1;
-        w->saved_errno = ECANCELED;
-        return NULL;
-    }
-    if (aff_err != 0) {
-        w->rc = -1;
-        w->saved_errno = aff_err;
+        w->saved_errno = should_abort ? ECANCELED : aff_err;
         return NULL;
     }
 
     uint8_t pkt[18] = {0};
-    w->rc = raw_bpf_prog_test_run(w->prog_fd, pkt, sizeof(pkt), NULL, NULL,
-                                  RUNS_PER_WORKER, &w->verdict, &w->avg_duration_ns);
+    w->rc = raw_bpf_prog_test_run(w->prog_fd, pkt, sizeof(pkt),
+                                  NULL, NULL, RUNS_PER_WORKER,
+                                  &w->verdict, &w->avg_duration_ns);
+    //< snippet: worker-start-gate
     if (w->rc < 0) {
         w->saved_errno = errno;
     }
@@ -263,7 +264,7 @@ int main(void) {
     }
 
     uint32_t race_ns = 0;
-    printf("\n[3] Experiment A — Plain Read-Add-Write on Shared ARRAY (%d CPUs x %u runs):\n",
+    printf("\n[3] Experiment A — Shared ARRAY, plain += 1 (%d CPUs x %u):\n",
            nworkers, RUNS_PER_WORKER);
     if (run_parallel_benchmark(race_fd, usable_cpus, nworkers, &race_ns) < 0) {
         goto cleanup;
@@ -298,7 +299,7 @@ int main(void) {
     }
 
     uint32_t atomic_ns = 0;
-    printf("\n[4] Experiment B — `BPF_ATOMIC` (`lock +=`) on Shared ARRAY:\n");
+    printf("\n[4] Experiment B — Shared ARRAY, atomic lock += 1:\n");
     if (run_parallel_benchmark(atomic_fd, usable_cpus, nworkers, &atomic_ns) < 0) {
         goto cleanup;
     }
@@ -316,7 +317,7 @@ int main(void) {
     printf("    Recorded packets : %llu  (LOST %llu updates!)\n",
            (unsigned long long)atomic_total,
            (unsigned long long)(expected - atomic_total));
-    printf("    Mean worker time : %u ns/run  (contended atomic `lock +=` across %d CPUs)\n",
+    printf("    Mean worker time : %u ns/run  (contended lock +=, %d CPUs)\n",
            atomic_ns, nworkers);
     if (atomic_total != expected) {
         fprintf(stderr, "    [FAIL] BPF_ATOMIC count mismatch (%llu != %llu)\n",
@@ -329,7 +330,6 @@ int main(void) {
     shared_map_fd = -1;
 
     /* --- Experiment C: Plain Read-Add-Write on BPF_MAP_TYPE_PERCPU_ARRAY --- */
-    //> snippet: percpu-map-sum
     percpu_map_fd = raw_bpf_map_create(BPF_MAP_TYPE_PERCPU_ARRAY,
                                        sizeof(uint32_t), sizeof(uint64_t),
                                        1, "percpu_cnt");
@@ -338,8 +338,11 @@ int main(void) {
         goto cleanup;
     }
 
+    //> snippet: percpu-prog-setup
     struct bpf_insn percpu_insns[12];
-    size_t percpu_cnt = build_counter_prog(percpu_insns, percpu_map_fd, false);
+    size_t percpu_cnt = build_counter_prog(percpu_insns,
+                                           percpu_map_fd, false);
+    //< snippet: percpu-prog-setup
     percpu_prog_fd = raw_bpf_prog_load(BPF_PROG_TYPE_XDP, percpu_insns,
                                        (uint32_t)percpu_cnt, "ch11_percpu",
                                        0, NULL, 0);
@@ -349,15 +352,18 @@ int main(void) {
     }
 
     uint32_t percpu_ns = 0;
-    printf("\n[5] Experiment C — Plain Read-Add-Write on `BPF_MAP_TYPE_PERCPU_ARRAY`:\n");
+    printf("\n[5] Experiment C — Per-CPU ARRAY, plain += 1:\n");
     if (run_parallel_benchmark(percpu_prog_fd, usable_cpus, nworkers, &percpu_ns) < 0) {
         goto cleanup;
     }
 
-    /* All workers have joined; allocate one 8-byte slot per POSSIBLE CPU and sum! */
+    //> snippet: percpu-map-sum
+    /* Workers have joined; allocate one 8-byte slot per possible CPU. */
     lanes = calloc((size_t)possible_cpus, sizeof(uint64_t));
-    if (!lanes || raw_bpf_map_lookup_elem(percpu_map_fd, &key0, lanes) < 0) {
-        fprintf(stderr, "    [FAIL] PERCPU_ARRAY lookup failed: %s\n", strerror(errno));
+    if (!lanes ||
+        raw_bpf_map_lookup_elem(percpu_map_fd, &key0, lanes) < 0) {
+        fprintf(stderr, "    [FAIL] PERCPU_ARRAY lookup: %s\n",
+                strerror(errno));
         goto cleanup;
     }
 
@@ -371,7 +377,7 @@ int main(void) {
     printf("    Summed across %2d CPU lanes: %llu  (LOST %llu updates!)\n",
            possible_cpus, (unsigned long long)percpu_total,
            (unsigned long long)(expected - percpu_total));
-    printf("    Mean worker time : %u ns/run  (per-CPU lanes, post-join sum: PASS)\n",
+    printf("    Mean worker time : %u ns/run  (per-CPU lanes, post-join: PASS)\n",
            percpu_ns);
     printf("    Per-CPU lane breakdown:\n      ");
     for (int cpu = 0; cpu < possible_cpus; cpu++) {

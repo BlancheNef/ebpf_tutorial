@@ -9,253 +9,286 @@ subtitle: "Part II · Speaking Raw eBPF"
 [— Rob Pike]{.epigraph-author}
 :::
 
-At the end of Chapter 10, our XDP telemetry program updated its shared packet counter using three ordinary instructions:
+At the end of Chapter 10, a single user-space thread sent three synthetic packets through our XDP program and read back `3` valid packets and a tag sum of `42`. Real network interfaces do not funnel every packet through one thread on one core: modern network cards distribute incoming queues across many CPUs at the same time.
 
-```text
-13:  r1 = *(u64 *)(r0 + 0)     ; 1. load counter from Map RAM into R1
-14:  r1 += 1                   ; 2. add 1 inside CPU register R1
-15:  *(u64 *)(r0 + 0) = r1     ; 3. store R1 back into Map RAM
-```
-
-When a single thread ran `BPF_PROG_TEST_RUN`, three packets always produced `3`. Now predict what happens on a multi-CPU machine when `CPU 0` and `CPU 1` both reach slot `13` while the counter in RAM holds `41`:
-
-1. `CPU 0` reads `41` into its own `R1` register;
-2. `CPU 1` also reads `41` into *its* own `R1` register before `CPU 0` writes back;
-3. Both CPUs compute `41 + 1 = 42`, and both CPUs write `42` to RAM—turning two packets into one increment (**a lost update**).
-
-If you have written multi-threaded User Space C before, your first instinct might be: *"Put a `pthread_mutex_lock()` around the counter!"* Inside Ring 0, **classic eBPF programs are forbidden from calling a sleeping mutex.** And think back to Chapter 10’s `bpf_map_lookup_elem()` on a Hash Map: `CPU 0` received a raw pointer `R0` into a Hash Map bucket and read `[r0 + 0]` without acquiring any reader lock, even if `CPU 1` replaced or deleted that exact key at the same moment!
-
-How does Linux run eBPF across many CPUs without sleeping locks—and what *exact* guarantees do atomic instructions, Per-CPU Maps, and Read-Copy-Update (RCU) actually provide (and *not* provide)? Before we stream events through Ring Buffers in Chapter 12, this Prerequisite Bridge chapter builds three core kernel concurrency ideas from first principles:
-
-1. **Process Context vs. Atomic Context**: when kernel code is forbidden from sleeping, and how different eBPF hooks establish a non-sleeping, non-migrating run window.
-2. **`BPF_ATOMIC` vs. Per-CPU Maps**: two non-sleeping ways to fix multi-CPU lost counter updates—plus how to test multi-CPU benchmarks without mistaking failed system calls for lost counts.
-3. **Read-Copy-Update (RCU) vs. Pre-Allocated Hash Maps**: distinguishing memory-pointer validity from key identity and multi-field value consistency inside `kernel/bpf/hashtab.c`.
+How do we count packets accurately when several CPUs run the same XDP program at once?
 
 ---
 
-## 11.1 Why Classic eBPF Cannot Sleep: Process vs. Atomic Context
+## 11.1 The Missing Packets
 
-Why are `pthread_mutex_lock()` in User Space and `mutex_lock()` inside the kernel called **sleeping locks**? Because when Task B already holds the lock, Task A does not spin on the CPU forever. Instead, Task A asks the Linux scheduler to **put Task A to sleep**—saving Task A’s registers, taking Task A off the CPU runqueue, and running other work until Task B unlocks the mutex and wakes Task A up.
+Recall how Chapter 10 stored two 64-bit fields—`packets` at byte offset `+0` and `tag_sum` at `+8`—inside each Map entry. Zoom in first on slots `13` through `15` of that 23-slot program, where we added one to the packet count:
 
-Putting the current execution to sleep is only legal when two conditions *both* hold:
+```text
+13:  r1 = *(u64 *)(r0 + 0)
+14:  r1 += 1
+15:  *(u64 *)(r0 + 0) = r1
+```
 
-* **Process Context**: The CPU is currently executing on behalf of a schedulable task (`current`, represented by `struct task_struct`—either a User Space thread inside a system call like `sys_bpf()` or `read()`, or a dedicated kernel thread) that owns its own stack and scheduler state; **and**
-* **Not inside an atomic section**: Even in process context, the moment kernel code acquires a spinlock or disables preemption or interrupts, sleeping becomes illegal until that lock or guard is released!
+Each CPU executing an eBPF program has its own private register file (`R0` through `R10`), while `r0 + 0` points to shared Map memory. Before running any code, trace what happens if CPU 0 and CPU 1 both reach slot `13` while the shared counter in memory holds `41`:
 
-By contrast, **Interrupt and Softirq (“Atomic”) Context** is triggered asynchronously by hardware—for example, when a network card raises an interrupt or XDP processes packets inside a software interrupt (`NET_RX_SOFTIRQ`). **Interrupt code has no `task_struct` of its own.** It borrows the CPU right in the middle of whatever task happened to be running on that logical CPU!
+| Time | CPU 0’s `R1` | CPU 1’s `R1` | Shared `packets` |
+| :--- | :--- | :--- | ---: |
+| `T0` | — | — | `41` |
+| `T1` | loads `41` | — | `41` |
+| `T2` | `41` | loads `41` | `41` |
+| `T3` | adds 1 → `42` | adds 1 → `42` | `41` |
+| `T4` | stores `42` | `42` | `42` |
+| `T5` | — | stores `42` | `42` |
 
-Figure 11.1 shows why sleeping inside borrowed interrupt time would deadlock the CPU, and what execution invariants wrap a classic eBPF run instead.
+Two packets arrived, both runs did their work, and the counter moved from `41` to `42`. Because CPU 1 read memory before CPU 0 wrote its new value back, CPU 1’s store overwrote CPU 0’s increment—a **lost update**.
+
+Try reordering those exact same six steps so the final count reaches `43`: if CPU 0 finishes `T1`, `T3`, and `T4` before CPU 1 performs its load, CPU 1 reads `42` and stores `43`. Notice that in *both* schedules, both XDP executions return `XDP_PASS`. No network packet was dropped; only our counter forgot an increment.
+
+Before we reproduce this race in Ring 0, let’s simplify the setup. Chapter 10 kept two fields inside a Hash Map. Let’s take the hash table and the second field out of the experiment first: we will store a single 64-bit counter in a one-element `BPF_MAP_TYPE_ARRAY` at fixed key `0`. The key cannot disappear, and no hash-bucket nodes ever move. Can an increment still disappear?
+
+Build and run this chapter’s companion benchmark:
+
+```sh
+make -C code/ch11
+sudo ./code/ch11/concurrency_and_percpu
+```
+
+The program runs three experiments in sequence (`[3]` through `[5]`), pinning up to eight worker threads to distinct allowed CPUs, running `250,000` synthetic XDP invocations per worker, and checking every worker’s system-call return code and `XDP_PASS` verdict. Look only at Experiment A on a first pass (here on a 12-CPU Linux 6.18 x86-64 host running 8 workers):
+
+```text
+[3] Experiment A — Shared ARRAY, plain += 1 (8 CPUs x 250000):
+    Expected packets : 2000000
+    Recorded packets : 394846  (LOST 1605154 updates -- 80.3% lost!)
+    Mean worker time : 96 ns/run
+```
+
+Every one of the `2,000,000` packet runs succeeded and returned `XDP_PASS`, yet more than four out of five counter increments vanished. (If you are reading on a machine without root privileges or with only one CPU core, the table above already gives you the complete mechanism behind those missing `1,605,154` counts.)
+
+---
+
+## 11.2 Why Can't We Just Use a Mutex?
+
+Look back at our `T0`–`T5` table. The bug happened because CPU 1 read the counter before CPU 0 finished writing it back. In ordinary multi-threaded C, the fix would be immediate: wrap the load, add, and store inside a mutex so only one thread enters at a time.
+
+Why can’t our XDP program do the same? Think about what a user-space `pthread_mutex_lock()`—or a kernel `mutex_lock()`—actually does when another thread already holds the lock. Rather than spinning on the core forever, the waiting thread asks the Linux scheduler to put its task to **sleep**: saving its registers, taking it off the runqueue, and letting the CPU run other tasks until the lock holder unlocks the mutex and wakes it up.
+
+Figure 11.1 illustrates one possible execution scenario showing why sleeping inside an interrupt path breaks that contract.
 
 ::: {.book-figure}
 ![](../assets/ch11-execution-contexts.svg)
 
-[Figure 11.1 — Borrowed CPU time on `CPU 0`: an XDP softirq interrupts `Task A` mid-flight and cannot put `Task A` to sleep; classic eBPF runs inside a non-sleeping, non-migrating RCU read window until `exit`.]{.figure-caption}
+[Figure 11.1 — One possible interrupt scenario on CPU 0: Task A holds mutex M when an interrupt borrows CPU 0 to run XDP. If XDP tried to sleep waiting for M, paused Task A could never resume on CPU 0 to release M.]{.figure-caption}
 :::
 
-Imagine `Task A` is running on `CPU 0` and currently holds sleeping mutex `M`. Halfway through `Task A`’s work, a network packet arrives on `CPU 0`, interrupting `Task A` to run an XDP program. If that XDP program tried to acquire `M` and sleep, **it would put `Task A` to sleep while `Task A` is the very task holding `M`!** Nobody could ever unlock `M`, causing a deadlock (`BUG: scheduling while atomic`).
+Trace the waiting dependency in Figure 11.1. Suppose Task A is running in normal process context on CPU 0 and currently holds mutex M. Before Task A finishes, an interrupt path borrows CPU 0 and runs an eBPF program that also tries to acquire M. Who owns M? Task A. When can Task A run again to unlock M? Only *after* the interrupt handler finishes and gives CPU 0 back. Asking to sleep on M would put CPU 0’s interrupted task to sleep while waiting for that very task to wake itself up.
 
-To give classic eBPF programs one deadlock-free contract across interrupts, softirqs, kprobes, and test harnesses, Linux enforces two runtime invariants from instruction `0` through `exit` (established by the calling hook—for example, `local_bh_disable()` + `rcu_read_lock()` in softirq networking, `bpf_prog_run_pin_on_cpu()`’s `migrate_disable()` in preemptible callers, or `rcu_read_lock_dont_migrate()` inside `net/bpf/test_run.c`, verified by `cant_migrate()` in `__bpf_prog_run()`):
+Not every XDP execution comes straight from a hardware interrupt—our chapter’s test harness runs from a system call, and network softirqs can also run inside dedicated kernel threads—yet kernel code still forbids sleeping whenever locking or interrupt state makes blocking unsafe. When reading kernel concurrency rules, keep three separate questions distinct:
 
-1. **Non-sleeping RCU read window**: Classic eBPF cannot block, wait on disk/network I/O, or call any helper that sleeps.
-2. **CPU migration disabled**: **Migration** means moving a running task from one logical CPU (say `CPU 2`) to another (`CPU 5`). Pinning migration keeps one start-to-`exit` run on the same logical CPU—though note carefully that `migrate_disable()` alone is *not* the same as disabling all preemption or hardware interrupts on that CPU!
+* **Sleeping**: Can the current execution voluntarily block and wait? Even inside ordinary process context, kernel code enters non-sleepable regions whenever it acquires a spinlock or disables interrupts or preemption.
+* **Preemption**: Can the scheduler pause the current execution mid-flight to run higher-priority work?
+* **Migration**: When paused execution resumes, can it wake up on a *different* logical CPU? For example, a task running on CPU 2 may be preempted by the scheduler and resume a moment later right back on CPU 2; disabling migration forbids moving it to CPU 5, while still allowing that pause-and-resume on CPU 2.
 
 ::: {.aside}
-**Opt-in sleepable eBPF (`BPF_F_SLEEPABLE`)**  
-Since Linux 5.10, a small set of hooks that *always* run in sleepable process context (such as Linux Security Module hooks and `uprobe`/`fentry` tracers on sleepable functions) can pass `BPF_F_SLEEPABLE` during `BPF_PROG_LOAD` so they can page-fault User Space memory (protected by `rcu_tasks_trace` instead of classic `rcu_read_lock()`). Network hooks (XDP, `tc`) and arbitrary `kprobes` can never be marked sleepable.
+**Opt-in sleepable BPF**  
+Since Linux 5.10, a small set of hooks guaranteed to run in sleepable process context—such as Linux Security Module hooks and user-space function probes—can request `BPF_F_SLEEPABLE` at load time so helpers may fault in user memory. Packet hooks like XDP can never be marked sleepable.
 :::
+
+If you open this chapter’s C source file, you will notice something curious: our worker function *does* call `pthread_mutex_lock()`. Look closely at *where* that lock is released:
+
+```{.c snippet="code/ch11/concurrency_and_percpu.c" region="worker-start-gate" location="code/ch11/concurrency_and_percpu.c · hammer_ring0_worker()" note="User-space threads synchronize on a mutex starting gate, then unlock it before entering Ring 0"}
+```
+
+In user space, our worker threads are ordinary schedulable tasks, so using a mutex and condition variable to release all threads from a starting gate at the same instant is completely legal. Notice that every worker unlocks the starting gate *before* calling `raw_bpf_prog_test_run()`. Once execution crosses into our XDP bytecode in Ring 0, sleeping locks are off the table.
+
+If we cannot block other CPUs with a sleeping mutex, can we collapse the counter’s read, add, and write so no other CPU can step into the middle?
 
 ---
 
-## 11.2 Multi-CPU Counters: `BPF_ATOMIC` vs. Per-CPU Maps
+## 11.3 Making an Increment Atomic
 
-Without sleeping mutexes, how do we fix our `41 -> 42` lost-update bug when 8 or 64 logical CPUs run our XDP counter at the same time?
+Compare the counter-update slots emitted by `build_counter_prog()` for Experiment A and Experiment B side by side. Because this benchmark program omits Chapter 10’s packet-length check and tag-byte load, the update begins at slot `7` rather than Chapter 10’s slot `13`:
 
-Linux gives us two non-sleeping designs—one in the instruction set, and one in the Map layout.
-
-### Fix 1: Hardware atomic instructions (`BPF_ATOMIC`)
-
-Our three-instruction counter lost updates because loading (`0x79`), adding `1` (`0x07`), and storing (`0x7b`) are three separate instructions. To collapse read-add-write into **one indivisible hardware operation**, RFC 9669 §5.3 defines the **`BPF_ATOMIC` (`0xc0`)** memory mode. Combining `BPF_STX` (`0x03`), `BPF_DW` (`0x18`), and `BPF_ATOMIC` (`0xc0`) yields opcode **`0xdb`** (`imm = BPF_ADD = 0x00`), which we add to `code/include/bpf_insn_macros.h` alongside its decoder in `code/include/tiny_disasm.h`:
-
-```{.c snippet="code/include/bpf_insn_macros.h" region="macro-atomic" location="code/include/bpf_insn_macros.h · BPF_ATOMIC_OP" note="Single-instruction multi-CPU atomic memory update (`0xdb` for 64-bit, `0xc3` for 32-bit)"}
+```text
+A  shared array                 B  shared array
+7  r1 = *(u64 *)(r0 + 0)        7  r1 = 1
+8  r1 += 1                      8  lock *(u64 *)(r0 + 0) += r1
+9  *(u64 *)(r0 + 0) = r1
 ```
 
-```{.c snippet="code/include/tiny_disasm.h" region="disasm-atomic" location="code/include/tiny_disasm.h · tiny_disasm_atomic()" note="Extend our shared disassembler to decode 32-bit and 64-bit BPF_ATOMIC updates"}
+Here are the two branches in C that emit those instructions after our common stack-key setup and lookup call:
+
+```{.c snippet="code/ch11/concurrency_and_percpu.c" region="counter-progs" location="code/ch11/concurrency_and_percpu.c · build_counter_prog()" note="Emit either a three-instruction plain increment or a locked atomic add at slot 8"}
 ```
 
-On x86-64, the JIT compiles `BPF_ATOMIC_OP(BPF_DW, BPF_ADD, BPF_REG_0, BPF_REG_1, 0)` into **`lock add qword ptr [rax + 0], rdi`** (`lock *(u64 *)(r0 + 0) += r1` in Verifier logs). The hardware `lock` prefix forces CPUs to serialize exclusive ownership of that **64-byte cache line** across every read-add-write step. Every increment is preserved—at the hardware cost of bouncing one contended cache line across CPUs whenever many CPUs update the same counter simultaneously.
+Trace `41` again on the right-hand listing. Notice that Experiment B still runs *two* BPF instructions after the null check: slot `7` loads `1` into `R1`, and slot `8` adds `R1` into `*(u64 *)(r0 + 0)`. Putting `1` into each CPU’s own `R1` register touches no shared memory, so two CPUs overlapping at slot `7` cannot interfere. Atomicity covers slot `8`’s read-modify-write of the shared counter at `r0 + 0`: whichever CPU’s hardware atomic add executes first turns `41` into `42`, and the second turns `42` into `43`.
 
-### Fix 2: Private lanes per logical CPU (`BPF_MAP_TYPE_PERCPU_ARRAY`)
+In the eBPF instruction set ([RFC 9669 §5.3](https://www.rfc-editor.org/rfc/rfc9669.html#section-5.3)), that indivisible read-modify-write is encoded with the `BPF_ATOMIC` memory mode (`0xc0`). Combining a 64-bit register store (`BPF_STX | BPF_DW`) with `BPF_ATOMIC` produces opcode `0xdb` (with `imm = BPF_ADD = 0x00`), wrapped in our shared instruction header and formatted by our shared disassembler:
 
-When User Space only needs the summed packet count periodically (rather than every CPU reading every other CPU’s count on each packet), we can eliminate cross-CPU contention on the counter by switching to **`BPF_MAP_TYPE_PERCPU_ARRAY`** (or **`BPF_MAP_TYPE_PERCPU_HASH`**), illustrated in Figure 11.2.
+```{.c snippet="code/include/bpf_insn_macros.h" region="macro-atomic" location="code/include/bpf_insn_macros.h · BPF_ATOMIC_OP" note="Encode a 32-bit (0xc3) or 64-bit (0xdb) atomic memory operation"}
+```
+
+On an x86-64 machine, the kernel JIT lowers slot `8` to a native `lock add` instruction. Look at `[4] Experiment B` from the same 8-worker run:
+
+```text
+[4] Experiment B — Shared ARRAY, atomic lock += 1:
+    Verifier log     : 8: (db) lock *(u64 *)(r0 +0) += r1
+                       ; R0=map_value(map=shared_cnt,ks=4,vs=8) R1=1
+    Expected packets : 2000000
+    Recorded packets : 2000000  (LOST 0 updates!)
+    Mean worker time : 144 ns/run  (contended lock +=, 8 CPUs)
+```
+
+Check the packet count first: all `2,000,000` updates landed, with zero lost increments.
+
+Now look at the reported `144 ns/run` alongside Experiment A’s `96 ns/run`. Each worker thread runs a single `BPF_PROG_TEST_RUN` call with `repeat = 250000`, and `Mean worker time` averages the per-run duration reported by those workers—a figure that includes the kernel test-harness loop overhead as well as the bytecode itself. Even so, why does making one addition atomic add noticeable work under heavy contention? Because CPU caches manage memory in 64-byte **cache lines**: to update a shared counter atomically, a core must claim exclusive write ownership of that cache line, forcing the hardware coherence protocol to pass ownership back and forth across cores whenever eight CPUs hammer the same address. (On fewer cores or different hardware topologies, Experiment B is not guaranteed to measure slower than Experiment A—what matters is that all CPUs serialize on one shared cache line.)
+
+That raises a natural design question: if user space only reads the total at the end, does every packet really need to write to the *same* memory address?
+
+---
+
+## 11.4 A Counter for Every CPU
+
+Before peeking ahead, guess which bytecode Experiment C loads: Experiment A’s plain three-instruction read-add-write, or Experiment B’s atomic add?
+
+Here is the setup in `main()`:
+
+```{.c snippet="code/ch11/concurrency_and_percpu.c" region="percpu-prog-setup" location="code/ch11/concurrency_and_percpu.c · main()" note="Experiment C passes false, reusing Experiment A's plain three-instruction bytecode"}
+```
+
+Experiment C passes `false`—loading the exact same plain three-instruction increment that lost 80% of its packets in Experiment A. What changed is the Map type: `BPF_MAP_TYPE_PERCPU_ARRAY`.
+
+Figure 11.2 shows why changing the Map layout changes what `bpf_map_lookup_elem()` returns.
 
 ::: {.book-figure}
 ![](../assets/ch11-atomic-vs-percpu.svg)
 
-[Figure 11.2 — Contended `BPF_ATOMIC` vs. `BPF_MAP_TYPE_PERCPU_ARRAY` (teaching & benchmark view): instead of serializing all CPUs on one shared `lock +=` counter, a Per-CPU Map gives each logical CPU (`0 .. N-1`) its own counter lane, which User Space sums on readout.]{.figure-caption}
+[Figure 11.2 — Shared counter versus per-CPU lanes (`key = 0`): instead of eight workers contending for exclusive ownership of one cache line, a per-CPU array gives each logical CPU its own counter slot, which user space sums after workers finish.]{.figure-caption}
 :::
 
-In a `BPF_MAP_TYPE_PERCPU_ARRAY` with `max_entries = 1` and `value_size = 8`, the kernel allocates **one separate 8-byte-aligned slot per possible logical CPU** (`CPU 0`, `CPU 1`, ..., `CPU N-1`):
+When CPU 0 and CPU 1 both look up `key = 0` in our per-CPU array, the lookup helper does not hand them the same pointer. Instead, CPU 0 receives the address of `lane[0]`, CPU 1 receives `lane[1]`, and each core increments its own private cache line with ordinary loads and stores.
 
-* **Inside Ring 0 (`bpf_map_lookup_elem`)**: When logical `CPU 3` calls `bpf_map_lookup_elem(map, &key0)`, `percpu_array_map_lookup_elem()` returns `this_cpu_ptr(...)`—`CPU 3`’s own slot! In our XDP test loop (where `local_bh_disable()` and `rcu_read_lock_dont_migrate()` prevent both CPU migration and softirq re-entrancy on `CPU 3`), no other XDP worker touches `CPU 3`’s slot, so plain three-instruction read-add-write loses zero counts without any `lock` instruction. *(Note: logical CPU IDs represent OS-scheduled hardware threads/vCPUs rather than guaranteed dedicated physical cores, and as the aside notes, hooks that can preempt each other on the **same** logical CPU still require care!)*
-* **In User Space (`raw_bpf_map_lookup_elem`)**: Reading `key = 0` copies out **`num_possible_cpus` slots**, each padded to `round_up(value_size, 8)` bytes. Two rules matter here:
-  1. **Buffer sizing without truncation**: The kernel always writes every *possible* CPU slot listed in `/sys/devices/system/cpu/possible` (`for_each_possible_cpu(cpu)`). On large servers with sparse CPU masks, truncating that file read would allocate too small a buffer and overflow User Space memory—so `raw_bpf_num_possible_cpus()` in `code/include/raw_bpf.h` reads the full line with `getline()` and validates every range:
+Stepping back, compare what all three experiments vary and what they guarantee:
 
-```{.c snippet="code/include/raw_bpf.h" region="raw-bpf-num-cpus" location="code/include/raw_bpf.h · raw_bpf_num_possible_cpus()" note="Read the full /sys/devices/system/cpu/possible mask via getline() so Per-CPU lookup buffers never under-allocate"}
+| Experiment | Where each run writes | How it updates | What to check after all workers succeed |
+| :--- | :--- | :--- | :--- |
+| **A** | Shared slot in one array | Plain read-add-write | May undercount; matching the total once does not prove there is no race |
+| **B** | Shared slot in one array | Atomic add | Always equals `nworkers × 250,000` |
+| **C** | This CPU’s slot in a per-CPU array | Plain read-add-write | Under our worker setup, the sum across all CPU slots equals `nworkers × 250,000` |
+
+Notice how the three pairs isolate each variable: A versus B changes only the update instruction on shared memory, A versus C changes only the storage layout under plain updates, and B versus C compares the cost of our two working strategies (changing both layout and instructions).
+
+Here is how Experiment C reads back and totals the per-CPU array after `run_parallel_benchmark()` joins all worker threads:
+
+```{.c snippet="code/ch11/concurrency_and_percpu.c" region="percpu-map-sum" location="code/ch11/concurrency_and_percpu.c · main()" note="Allocate one 8-byte slot per possible CPU and sum all lanes after pthread_join()"}
 ```
 
-  2. **Summing during live traffic vs. after workers finish**: Because the kernel copies `CPU 0`, then `CPU 1`, ..., up to `CPU N-1` sequentially, summing a Per-CPU Map while traffic is actively flowing gives a close running total rather than an atomic single-instant snapshot across all CPUs. In our benchmark below, we `pthread_join()` all worker threads *before* reading the Map so the expected sum (`2,000,000`) is exact!
-
-::: {.aside}
-**Same-CPU re-entrancy**  
-Preventing cross-CPU migration does *not* block every interrupt on the same logical CPU! While softirq-disabled XDP runs cannot preempt each other on `CPU 3`, a hardware Non-Maskable Interrupt (`NMI`) *can* interrupt a `kprobe` mid-update on `CPU 3`. When multiple hooks at different interrupt levels share a Per-CPU Map, using `BPF_ATOMIC` on the per-CPU slot prevents same-CPU torn updates without causing cross-CPU cache traffic.
-:::
-
-### Measuring all three designs reliably across 8 logical CPUs
-
-Let’s test all three designs in `code/ch11/concurrency_and_percpu.c`! First, `build_counter_prog()` emits either our 12-slot plain read-add-write XDP counter or our 11-slot `BPF_ATOMIC_OP` counter:
-
-```{.c snippet="code/ch11/concurrency_and_percpu.c" region="counter-progs" location="code/ch11/concurrency_and_percpu.c · build_counter_prog()" note="Generate either plain 3-instruction read-add-write or single-instruction `BPF_ATOMIC_OP` (`0xdb`)"}
-```
-
-Before trusting any benchmark number, `concurrency_and_percpu.c` enforces three experimental guards so a failed system call is never mistaken for "lost updates":
-
-1. It queries `sched_getaffinity()` to pick up to 8 **actually allowed logical CPUs** (skipping cleanly if pinned to a 1-CPU container/taskset);
-2. It synchronizes workers on a mutex/condition-variable start gate that cleans up without hanging even if `pthread_create()` fails; and
-3. Every worker checks that `raw_bpf_prog_test_run()` returned `0` and `verdict == XDP_PASS`—exiting non-zero immediately if any run fails (for instance, if someone passed a `< 14`-byte packet triggering `-EINVAL`), and asserting `total == 2,000,000` on both `BPF_ATOMIC` and `PERCPU_ARRAY`:
-
-```{.c snippet="code/ch11/concurrency_and_percpu.c" region="percpu-map-sum" location="code/ch11/concurrency_and_percpu.c · main()" note="Run plain read-add-write across allowed CPUs on BPF_MAP_TYPE_PERCPU_ARRAY, join workers, and verify exact sum"}
-```
-
-Here is a representative `sudo ./code/ch11/concurrency_and_percpu` run on our 12-logical-CPU Linux 6.18 WSL2 x86-64 test machine (`8 workers × 250,000 runs = 2,000,000` packets):
+And here is `[5] Experiment C` on our 12-CPU test host:
 
 ```text
-[3] Experiment A — Plain Read-Add-Write on Shared ARRAY (8 CPUs x 250000 runs):
-    Expected packets : 2000000
-    Recorded packets : 467622  (LOST 1532378 updates -- 76.6% lost!)
-    Mean worker time : 72 ns/run
-
-[4] Experiment B — `BPF_ATOMIC` (`lock +=`) on Shared ARRAY:
-    Verifier log     : 8: (db) lock *(u64 *)(r0 +0) += r1    ; R0=map_value(map=shared_cnt,ks=4,vs=8) R1=1
-    Expected packets : 2000000
-    Recorded packets : 2000000  (LOST 0 updates!)
-    Mean worker time : 122 ns/run  (contended atomic `lock +=` across 8 CPUs)
-
-[5] Experiment C — Plain Read-Add-Write on `BPF_MAP_TYPE_PERCPU_ARRAY`:
+[5] Experiment C — Per-CPU ARRAY, plain += 1:
     Expected packets : 2000000
     Summed across 12 CPU lanes: 2000000  (LOST 0 updates!)
-    Mean worker time : 6 ns/run  (per-CPU lanes, post-join sum: PASS)
+    Mean worker time : 6 ns/run  (per-CPU lanes, post-join: PASS)
     Per-CPU lane breakdown:
       CPU0 =250000  CPU1 =250000  CPU2 =250000  CPU3 =250000
       CPU4 =250000  CPU5 =250000  CPU6 =250000  CPU7 =250000
       CPU8 =0       CPU9 =0       CPU10=0       CPU11=0
 ```
 
-Notice what those measurements do—and do *not*—prove:
+Using a per-CPU Map safely in your own programs comes down to three readout rules:
 
-* Across repeated 8-thread runs on this machine, Experiment A typically loses **74%–79%** of increments (a race condition’s exact loss rate varies with scheduling and hardware timing), while Experiments B and C **always record all `2,000,000` increments**.
-* `Mean worker time` averages the per-thread `attr.test.duration` values reported by `BPF_PROG_TEST_RUN` (around `120–240 ns/run` for 8-way contended `BPF_ATOMIC` vs. `6–24 ns/run` for `PERCPU_ARRAY`, roughly **`8×` to `30×` faster** across runs). That ratio isolates in-kernel counter-contention savings—it does not include User Space’s periodic `for (cpu = 0; ...)` summation cost or represent full NIC packet-forwarding throughput.
+* **Who writes to the slot**: In our benchmark, each worker pins itself to a distinct allowed logical CPU, and only those XDP test runs write to this Map. Because each XDP run stays on one logical CPU without softirq re-entrancy, plain read-add-write is safe here. If another program on that *same* CPU could interrupt an update mid-flight—for example, a non-maskable hardware performance interrupt firing inside a kernel probe—you would need to re-evaluate whether plain addition is safe, because disabling CPU migration alone does not block same-CPU re-entrancy.
+* **How large a readout buffer to allocate**: Our benchmark spawns at most 8 workers across *allowed* CPUs, yet a user-space lookup on a per-CPU Map always writes one slot for every *possible* CPU on the host, stepping by `round_up(value_size, 8)` bytes per slot (8 bytes here). With 8 active workers on a host reporting 12 possible CPUs, user space must allocate `12 × 8 = 96` bytes—allocating only `8 × 8 = 64` bytes would overflow the buffer! Our helper [`raw_bpf_num_possible_cpus()`](https://github.com/BlancheNef/ebpf_tutorial/blob/main/code/include/raw_bpf.h#L160) parses the full `/sys/devices/system/cpu/possible` range mask dynamically so sparse masks on large servers never under-allocate.
+* **When you sum the lanes**: Above, `main()` waits for `pthread_join()` on every worker before reading the Map, so the sum across lanes `0..11` is an exact `2,000,000`. During continuous live traffic, the kernel copies lane `0`, then lane `1`, and so on sequentially, giving user space a running total rather than an atomic single-instant snapshot across all CPUs—and that user-space summation loop is not counted inside the `6 ns/run` in-kernel figure.
 
 ---
 
-## 11.3 Hash Map Pointers & RCU: What `rcu_read_lock()` Really Protects
+## 11.5 What Keeps the Pointer Alive?
 
-`BPF_ATOMIC` and Per-CPU Maps explain how *counters* avoid lost updates. Now let’s examine our second puzzle carefully—what happens when `CPU 0` holds `R0 = map_value` from `bpf_map_lookup_elem()` on a **Hash Map** (`BPF_MAP_TYPE_HASH`), while `CPU 1` concurrently updates or deletes that key?
+Now let’s step out of our simplified one-element array and return to Chapter 10’s `xdp_stats` Hash Map. Remember the two things Chapter 10’s Hash Map had that our single-counter array did not: **two 64-bit fields** (`packets` and `tag_sum`) inside each value, and **dynamic keys** that another CPU or user-space process can update or delete at any time.
 
-Many short summaries simplify this and claim *"RCU makes the old Hash Map value immutable until `CPU 0` exits!"* **That statement is too strong—and on Linux’s default Hash Map, part of it is outright false!**
+Before we even touch key deletion, test how far single-field atomics take us when an entry holds two related numbers. Suppose every arriving packet carries tag `10`, and only *one* writer CPU is running. It updates `packets` with an atomic add of `1`, and then updates `tag_sum` with a second atomic add of `10`:
 
-To read `kernel/bpf/hashtab.c` accurately, you must separate **three distinct questions** whenever `CPU 0` holds `R0`:
+1. Initially, the entry holds `(packets = 41, tag_sum = 410)`.
+2. After the writer’s first atomic add completes, the entry in memory holds `(42, 410)`.
+3. After the writer’s second atomic add completes, the entry holds `(42, 420)`.
 
-1. **Memory validity**: Will the address in `R0` stay mapped, valid kernel RAM until `CPU 0` reaches `exit` (preventing a kernel page-fault / use-after-free crash)?
-2. **Element identity**: Is that memory node guaranteed not to be recycled for another key while `CPU 0` is still running?
-3. **Value & multi-field consistency**: Are the value bytes `[r0 + 0 .. vs - 1]` frozen against concurrent writers, or consistent across two fields like `(packets, tag_sum)`?
+If a reader looks up key `0` right between step 2 and step 3, it sees `(42, 410)`—42 ten-tagged packets whose tags appear to add up to 410. No key was deleted, and neither counter lost an increment, yet the pair is temporarily inconsistent. Whenever readers require multiple fields to move together as one snapshot, writers and readers must coordinate under a shared synchronization protocol—such as acquiring the same per-entry spinlock on both sides.
 
-Let’s answer all three questions by comparing **the dynamic RCU teaching model (`BPF_F_NO_PREALLOC`)** against **Linux’s default pre-allocated Hash Map (`map_flags = 0`)**.
+Now add concurrent updates and deletions across CPUs. Suppose CPU 0 looks up key `0` in our Hash Map, passes the `if r0 == 0` check so `R0` holds a verified value pointer, and before CPU 0 reads `*(u64 *)(r0 + 0)`, CPU 1 replaces or deletes key `0`. Why doesn’t CPU 0 crash on freed memory—and what *can* change underneath `R0`? Keep three questions separate:
 
-### Model A: Dynamic allocation + delayed RCU reclamation (`BPF_F_NO_PREALLOC`)
+| Question while CPU 0 holds `R0` | What you can rely on |
+| :--- | :--- |
+| Can this program run still read or write within its verified byte bounds? | Yes. Within the pointer lifetime and byte range approved for this single run, the kernel keeps the backing memory accessible so CPU 0 will not fault. That protection ends when the program exits. |
+| Does `R0` still represent the original key? | Not guaranteed. Accessible memory does not prove that the key still exists in the table, still maps to this node, or has not been reused for another update. |
+| Do `packets` and `tag_sum` come from one consistent snapshot? | No. Read-side memory protection does not freeze in-place writes, and separate atomic adds on two fields still expose intermediate pairs like `(42, 410)`. |
 
-First, suppose you create a Hash Map with **`BPF_F_NO_PREALLOC`** (`raw_bpf_map_create_flags(..., BPF_F_NO_PREALLOC, ...)`), so each `bpf_map_update_elem()` allocates a fresh `struct htab_elem` node dynamically. Figure 11.3 shows how **Read-Copy-Update (RCU)** coordinates `CPU 0` (reader) and `CPU 1` (updater).
+How does the kernel keep backing memory valid for in-flight readers without making every lookup acquire a lock? The foundational kernel mechanism is **Read-Copy-Update (RCU)** ([Linux kernel RCU overview](https://docs.kernel.org/RCU/whatisRCU.html)). To see the core idea cleanly, Figure 11.3 traces a general RCU timeline where published nodes are never modified in place and the reclaimer explicitly waits before freeing an unlinked node.
 
 ::: {.book-figure}
 ![](../assets/ch11-rcu-grace-period.svg)
 
-[Figure 11.3 — Teaching model & `BPF_F_NO_PREALLOC` path in `kernel/bpf/hashtab.c`: ① `CPU 0` looks up `R0 -> l_old` inside an RCU read-side critical section; ② `CPU 1` links freshly allocated `l_new` and unlinks `l_old`; ③ `l_old` is freed only after all *pre-existing* RCU read sections exit (one RCU Grace Period).]{.figure-caption}
+[Figure 11.3 — General RCU timeline for immutable published nodes: ① CPU 0 enters a read window and follows the head pointer to the old node; ② a writer publishes a new node and unlinks the old node; ③ CPU 0 exits its read window; ④ the reclaimer frees the old node only after all pre-② read windows have exited.]{.figure-caption}
 :::
 
-Trace the three steps in Figure 11.3:
+Follow the four milestones along Figure 11.3’s timeline:
 
-1. **Step ① — Read-side critical section (`rcu_read_lock()`)**: Before instruction `0`, `CPU 0` enters an RCU read-side critical section and looks up `R0 -> l_old`. Entering `rcu_read_lock()` takes no spinlock—it records that `CPU 0` is inside a non-sleeping RCU read window.
-2. **Step ② — Publish `l_new` and unlink `l_old`**: Inside `htab_map_update_elem()` (`kernel/bpf/hashtab.c`), `CPU 1` locks the bucket, allocates `l_new` (`bpf_mem_cache_alloc()`), copies the new key and value into `l_new`, inserts `l_new` at the head (`hlist_nulls_add_head_rcu()`), and unlinks `l_old` (`hlist_nulls_del_rcu()`). New lookups now find `l_new`, while `CPU 0`’s `R0` still points to `l_old`.
-3. **Step ③ — Wait one RCU Grace Period (`free_htab_elem()`)**: Instead of unmapping `l_old` immediately, the kernel defers freeing `l_old` (`bpf_mem_cache_free()`) until **every RCU read-side critical section that was already active before Step ② has exited**. That wait is an **RCU Grace Period** (note that RCU only waits for *pre-existing* readers—not readers arriving after `l_old` was unlinked—and the Linux kernel specifies no fixed microsecond time limit for a grace period).
+1. At **①**, CPU 0 enters a non-sleeping RCU read window (without taking a spinlock) and reads the pointer to the old node.
+2. At **②**, a writer initializes a new node, swings the head pointer to publish it, and unlinks the old node. Any reader arriving *after* ② immediately sees the new node, while CPU 0 continues reading the old node safely.
+3. At **③**, CPU 0 finishes its run and exits its read window. Notice that RCU does *not* require all readers everywhere to stop arriving at once, and it does *not* wait for a fixed microsecond timer: an **RCU grace period** simply waits until every read window that had already started before ② has exited.
+4. At **④**, once all pre-existing readers have finished, the reclaimer can safely free the old node’s storage.
 
-### Model B: What our default Hash Map (`map_flags = 0`) *actually* does!
-
-Now open `alloc_htab_elem()` (`kernel/bpf/hashtab.c:1002-1010`) and check what happens when **`BPF_F_NO_PREALLOC` is *not* set**—which is the default in `raw_bpf_map_create()`, including Chapter 10’s `xdp_stats` Hash Map!
-
-To avoid dynamic allocator calls on every update, a default Hash Map pre-allocates its entire pool of `struct htab_elem` slots at `BPF_MAP_CREATE` time, plus one extra spare node per CPU (**`htab->extra_elems`**). Figure 11.4 shows how `htab_map_update_elem()` replaces an existing key on this pre-allocated path.
-
-::: {.book-figure}
-![](../assets/ch11-htab-prealloc-reuse.svg)
-
-[Figure 11.4 — Default pre-allocated Hash Map replacement (`map_flags = 0` in `kernel/bpf/hashtab.c`): `alloc_htab_elem()` swaps in `CPU 1`’s spare `extra_elems` slot and places `l_old` straight into `extra_elems`—keeping `l_old` mapped in kernel RAM so `CPU 0` never faults, even though a second update on `CPU 1` can immediately reuse `l_old`!]{.figure-caption}
-:::
-
-Look closely at what Figure 11.4 means for our **three questions**:
-
-* **1. Memory validity — ALWAYS SAFE**: Every pre-allocated `htab_elem` stays mapped inside the Map’s memory pool until the entire Map is destroyed (after RCU teardown). `CPU 0` reading `[r0 + 0]` will **never** fault on unmapped kernel memory!
-* **2. Element identity — NOT FROZEN under pre-allocation**: Because `alloc_htab_elem()` places `l_old` straight into `CPU 1`’s `extra_elems` slot without waiting an RCU grace period (`*pl_new = old_elem`), a *second* replacement running on `CPU 1` nanoseconds later can grab `l_old` back out of `extra_elems` and overwrite it with a brand-new key and value while `CPU 0` is still finishing its instructions! (Kernel developers call this pattern *type-safe memory reuse*, similar to `SLAB_TYPESAFE_BY_RCU`.)
-* **3. Value & multi-field consistency — REQUIRES EXPLICIT SYNCHRONIZATION**: Even if nobody calls `bpf_map_update_elem()` at all, remember Chapter 10! In Chapter 10, our eBPF program modified `stats->packets` (`[r0 + 0]`) and `stats->payload_sum` (`[r0 + 8]`) **in place**. `rcu_read_lock()` does **not** stop another CPU from writing `[r0 + 0]` in place, and it does **not** stop a reader from seeing updated `packets` paired with stale `payload_sum`!
-  * To update **one 32- or 64-bit counter** in place without lost counts, use **`BPF_ATOMIC`** or a **Per-CPU Map**.
-  * To read and write **multiple fields together as one consistent snapshot**, *both* the eBPF side (`bpf_spin_lock()` / `bpf_spin_unlock()`) and the User Space side (`BPF_F_LOCK` flag in `BPF_MAP_LOOKUP_ELEM` / `BPF_MAP_UPDATE_ELEM`) must acquire the entry’s **`struct bpf_spin_lock`**!
-
-::: {.aside}
-**Program slots vs. Verifier budget vs. runtime steps**  
-Do not confuse three separate numbers: (1) **program length** (`insn_cnt` 8-byte slots loaded), (2) **verification budget** (`1,000,000` abstract instruction states explored at load time), and (3) **runtime instructions executed**. There is no `1,000,000`-instruction countdown timer at runtime—instead, static termination proof + non-sleeping rules ensure every classic eBPF run finishes promptly so RCU grace periods never stall!
-:::
+Linux’s actual BPF Hash Map builds on RCU to keep backing memory pages mapped for every in-flight reader, while also recycling unlinked node slots locally for fast updates—if you are curious how node reuse differs from page reclamation, the Design Note at the end of this chapter walks through both paths.
 
 ::: {.kernel-mirror}
 [Kernel Mirror · `include/linux/filter.h`, `net/bpf/test_run.c`, `arraymap.c` & `hashtab.c`]{.kernel-mirror-title}
 
-Here are the exact Linux 6.18 functions implementing each mechanism in this chapter:
+Here is where Linux 6.18 implements each mechanism from this chapter:
 
-* **`__bpf_prog_run()` & `bpf_prog_run_pin_on_cpu()`** (`include/linux/filter.h:700-748`): `__bpf_prog_run()` asserts `cant_migrate()`; preemptible callers wrap execution in `migrate_disable()` / `migrate_enable()`, while **`bpf_test_timer_enter()`** (`net/bpf/test_run.c:36-48`) enters **`rcu_read_lock_dont_migrate()`** around test batches.
-* **`check_atomic()`** (`kernel/bpf/verifier.c`) & **`print_bpf_insn()`** (`kernel/bpf/disasm.c:235-253`): Verifies `BPF_STX | BPF_ATOMIC` alignment and permissions, formatting `(db) lock *(u64 *)(r0 +0) += r1` (or `atomic64_fetch_add(...)` when `BPF_FETCH` is set).
-* **`percpu_array_map_lookup_elem()` & `percpu_array_map_gen_lookup()`** (`kernel/bpf/arraymap.c:253-271`): Returns `this_cpu_ptr(array->pptrs[index])`, and inlines the per-CPU lookup directly into `%gs:` segment addressing on x86-64 JITs.
-* **`alloc_htab_elem()` & `htab_map_update_elem()`** (`kernel/bpf/hashtab.c:992-1182`): Shows both Hash Map modes side by side—swapping `this_cpu_ptr(htab->extra_elems)` without a grace period when `htab_is_prealloc(htab)` is true, versus allocating via `bpf_mem_cache_alloc()` and deferring `free_htab_elem()` (`bpf_mem_cache_free()`) when `BPF_F_NO_PREALLOC` is set.
+* **Execution preconditions & test-run window**: `__bpf_prog_run()` in `include/linux/filter.h` checks `cant_migrate()`, while preemptible callers use `bpf_prog_run_pin_on_cpu()` (`migrate_disable()`) and `bpf_test_timer_enter()` in `net/bpf/test_run.c` wraps test batches in `rcu_read_lock_dont_migrate()`. Keep those mechanisms distinct: RCU read-side protection, migration disabling, and preemption/interrupt disabling solve separate problems.
+* **Atomic verification & formatting**: `check_atomic()` in `kernel/bpf/verifier.c` validates alignment and pointer permissions for `BPF_STX | BPF_ATOMIC`, and `print_bpf_insn()` in `kernel/bpf/disasm.c` prints `lock *(u64 *)(r0 +0) += r1`.
+* **Per-CPU array lookup**: `percpu_array_map_lookup_elem()` and `percpu_array_map_gen_lookup()` in `kernel/bpf/arraymap.c` resolve `key` to the current CPU’s slot via `this_cpu_ptr()`.
+* **Hash Map replacement & allocator caches**: `htab_map_update_elem()` and `alloc_htab_elem()` in `kernel/bpf/hashtab.c` pair with `bpf_mem_cache_free()` and `bpf_mem_cache_free_rcu()` in `kernel/bpf/memalloc.c` (examined in the Design Note below).
 :::
+
+Pause and check what our packet counter can and cannot tell us now. With an atomic add or a per-CPU array, eight CPUs can process millions of packets without losing a single count. Yet even when `(packets = 3, tag_sum = 42)` is exact, an aggregate counter erases history: it cannot tell us what tag each individual packet carried, or whether the three tags arrived in the order `10, 20, 12` or `12, 10, 20`. When per-packet payloads and arrival order matter, updating a fixed Map slot in place is the wrong tool—in Chapter 12, we will build the ring-buffer queue model that lets multiple CPUs stream ordered event records to user space.
 
 ---
 
 ::: {.challenges-box}
 ## Challenges
 
-1. **Compare `1` worker vs. `8` workers**: Run `sudo taskset -c 0,1 ./code/ch11/concurrency_and_percpu` (2 logical CPUs) and compare Experiment A’s lost-update percentage and Experiment B’s `BPF_ATOMIC` `ns/run` against all 8 workers (`sudo ./code/ch11/concurrency_and_percpu`). Then run `sudo taskset -c 0 ./code/ch11/concurrency_and_percpu` and verify that our single-CPU guard prints `SKIP` cleanly!
-2. **Test `BPF_ATOMIC` with `BPF_FETCH` (`atomic64_fetch_add`)**: In `build_counter_prog()` inside `code/ch11/concurrency_and_percpu.c`, change `BPF_ADD` inside `BPF_ATOMIC_OP` to **`BPF_ADD | BPF_FETCH`** (`0x01`), print `log_buf` in Experiment B, and inspect `kernel/bpf/disasm.c`. What assembly line replaces `lock *(u64 *)(r0 +0) += r1`, and what value lands in `R1` after slot `8` executes?
-3. **Verify fault detection (`< 14`-byte XDP packet)**: Temporarily change `uint8_t pkt[18]` in `hammer_ring0_worker()` to `uint8_t pkt[10]` (violating `ETH_HLEN = 14` in `net/bpf/test_run.c`), recompile, and run under `sudo`. Confirm that `concurrency_and_percpu` immediately reports `errno = 22 (Invalid argument)` and **exits with status `1`** rather than printing `LOST 2000000 updates`!
+1. **Two schedules from `41`**: Suppose CPU 0 and CPU 1 each execute our plain three-instruction increment (`load`, `add 1`, `store`) once starting from a shared count of `41`. Write down one legal interleaving of the six steps that ends at `42`, and a second legal interleaving that ends at `43`. Using your `43` interleaving, explain why seeing Experiment A occasionally match the expected total on a short run does *not* prove the program is free of data races.
+2. **Allowed CPUs versus possible CPUs**: A host reports `12` possible CPUs, while CPU affinity restricts `concurrency_and_percpu` to `2` allowed CPUs (`250,000` runs per worker). Predict Experiment C’s worker count, the byte size of user space’s per-CPU lookup buffer, and the final summed packet count. Check your prediction by pinning the binary to two allowed CPUs on your machine with `taskset -c <cpuA>,<cpuB>` (if your host only exposes two allowed CPUs by default, verify that both runs report the same scale), then test a single allowed CPU and explain why no timing numbers are printed.
+3. **Torn pairs versus replaced keys**: A single writer updates `(packets, tag_sum)` from `(41, 410)` using two separate atomic adds (`+1` and `+10`), and a concurrent reader observes `(42, 410)`. Write a step-by-step timeline producing that observation without any lost increment. Now suppose another CPU replaces that Hash Map key while the reader still holds `R0`: what *new* question appears beyond field-pair consistency? Answer field consistency and key identity separately. *(Optional lab extension: try replacing `BPF_ADD` with `BPF_ADD | BPF_FETCH` in `build_counter_prog()` to inspect `log_buf`, or shrink `pkt[18]` to `pkt[10]` in `hammer_ring0_worker()` to confirm `-EINVAL` exits non-zero rather than masquerading as lost counts.)*
 :::
 
 ::: {.design-note}
 [Design & Research Note]{.design-note-kicker}
 
-## Optional Deep Dive: Why `BPF_F_NO_PREALLOC` Needed `bpf_mem_alloc` (Linux 6.1+)
+## Can the Same Address Hold a Different Key?
 
-Look back at the trade-off we just uncovered between Figure 11.4 (default pre-allocation) and Figure 11.3 (`BPF_F_NO_PREALLOC`):
+Figure 11.3 showed an idealized RCU timeline where an unlinked node sits untouched until every pre-existing reader exits. If you open `kernel/bpf/hashtab.c` and `kernel/bpf/memalloc.c` in Linux 6.18, you will discover a subtle systems optimization: **regular BPF Hash Map replacements do not wait an RCU grace period before making an unlinked node slot reusable for a new key.**
 
-* Pre-allocating every `htab_elem` at `BPF_MAP_CREATE` time makes updates fast and safe even inside hardware **Non-Maskable Interrupts (`NMI`)**, **but a sparse Hash Map with `max_entries = 1,000,000` holding only `5,000` active connections wastes hundreds of megabytes of RAM up front** (and reuses `extra_elems` slots immediately!).
-* Why couldn’t `BPF_F_NO_PREALLOC` simply call the Linux kernel’s normal `kmalloc(size, GFP_ATOMIC)` and `kfree_rcu()` inside `htab_map_update_elem()`?
+To read `htab_map_update_elem()` accurately (focusing on ordinary node replacement rather than `BPF_F_LOCK` in-place updates), you must separate **three distinct events** in an element’s lifecycle:
 
-### Re-entrancy deadlocks inside general kernel allocators
+1. **Unlinking the node from the hash bucket** (`hlist_nulls_del_rcu()`), so future lookups no longer reach it.
+2. **Returning the node object to a local cache for allocator reuse**, so a subsequent Map update can overwrite and republish that same memory object.
+3. **Freeing the underlying memory pages back to the operating system**, which unmaps or repurposes the backing RAM for unrelated kernel subsystems.
 
-Even `kmalloc(size, GFP_ATOMIC)` acquires internal slab allocator locks. If a CPU core is *already halfway inside `kmalloc()`* when a hardware performance counter triggers an `NMI` on that same CPU—and the attached eBPF profiler calls `bpf_map_update_elem()`—re-entering `kmalloc()` on the same CPU can deadlock or corrupt slab metadata!
+Waiting an RCU grace period before step 3 guarantees that an in-flight BPF program holding `R0` will never page-fault on unmapped memory—but you cannot infer from step 3’s delay that step 2 also waited! Figure 11.4 traces how Linux 6.18 recycles an unlinked node slot across both standard Hash Map allocation modes.
 
-To make `BPF_F_NO_PREALLOC` safe across every context including `NMI`, Linux 6.1+ introduced **`bpf_mem_alloc`** (`kernel/bpf/memalloc.c`): each logical CPU pops objects from a local interrupt-safe freelist in nanoseconds, schedules background **`irq_work`** refills when low, and batches RCU reclamation after grace periods complete.
+::: {.book-figure}
+![](../assets/ch11-htab-prealloc-reuse.svg)
 
-::: {.inline-aside}
-**Aside · Verifying RCU & lock lifetimes (`BPF_KPTR_RCU` vs. Safe Rust)**: As eBPF expanded from built-in Maps to custom BTF-typed kernel pointers (*kptrs*), `verifier.c` added explicit `MEM_RCU` pointer tags and `bpf_rcu_read_lock()` / `bpf_rcu_read_unlock()` kfuncs for sleepable programs. Proving bytecode-level lock and RCU pointer rules sound remains an active research topic—motivating both formal verifier analyses and Safe-Rust kernel extension designs such as *Rex* (USENIX ATC ’25), which enforce non-sleeping lock and RCU lifetimes through Rust’s type and borrow checker at compile time.
+[Figure 11.4 — Same-CPU node reuse during Linux 6.18 Hash Map replacement: unlinking `old_elem` returns it to CPU 1’s local cache (`extra_elems` or `free_llist`), keeping backing RAM mapped so CPU 0’s `R0` cannot fault even if a later update on CPU 1 reuses that slot for a different key.]{.figure-caption}
 :::
 
----
+::: {.inline-aside}
+**Aside · Verifying RCU & lock lifetimes (`MEM_RCU` & *Rex*)**  
+As modern eBPF expanded beyond built-in Maps to custom BTF-typed kernel pointers (*kptrs*), `verifier.c` added explicit `MEM_RCU` pointer tags and `bpf_rcu_read_lock()` / `bpf_rcu_read_unlock()` helpers for sleepable programs. Proving bytecode-level lock and RCU lifetime rules sound remains an active research topic—inspiring both formal verifier analyses and Safe-Rust kernel extension frameworks such as *Rex* (USENIX ATC ’25), which enforce non-sleeping lock and RCU lifetimes statically through Rust’s borrow checker.
+:::
 
-Now that we understand execution contexts, `BPF_ATOMIC`, Per-CPU lanes, and RCU’s exact guarantees, think about what Array and Hash Maps still *cannot* do well. Maps are built for **key-indexed state and in-place counters**. What if, instead of aggregating totals by key, we want multiple CPUs in Ring 0 to push **ordered, variable-length event records** (timestamps, PIDs, CPU IDs, and packet headers) into a single stream read by User Space via shared `mmap()` pages—and detect explicitly whenever User Space falls behind and events are dropped?
+Compare the two Hash Map modes in Linux 6.18:
 
-In **Chapter 12 (*Streaming Events: Shared-Memory Ring Buffers*)**, we will trace `BPF_MAP_TYPE_RINGBUF` (`kernel/bpf/ringbuf.c`)—seeing how a short spinlocked **reserve** step pairs with a lockless atomic **commit** step to stream multi-producer telemetry cleanly from Ring 0 to User Space.
+* **Default pre-allocated Hash Maps (`map_flags = 0`)**: At creation time, the kernel pre-allocates the full pool of `struct htab_elem` slots plus one spare slot per CPU (`extra_elems`). When `alloc_htab_elem()` replaces an existing key on CPU 1, it swaps in CPU 1’s spare slot and stashes `old_elem` straight into `extra_elems` without waiting a grace period. A second replacement on CPU 1 moments later can pull that exact `old_elem` address out of `extra_elems` and write a brand-new key and value into it while CPU 0 is still finishing its instructions. (Inserting a brand-new key and deleting an existing key follow separate code paths.)
+* **Dynamically allocated Hash Maps (`BPF_F_NO_PREALLOC`)**: Instead of a pre-allocated pool, updates allocate nodes from Linux’s interrupt-safe BPF memory allocator (`bpf_mem_alloc` in `kernel/bpf/memalloc.c`, designed to avoid slab lock re-entrancy deadlocks inside `NMI`s). After `htab_map_update_elem()` publishes the new node, unlinks `old_elem`, and unlocks the bucket, `free_htab_elem()` calls `htab_elem_free()` → `bpf_mem_cache_free()`. Inside `memalloc.c`, `bpf_mem_cache_free()` runs `unit_free()`, whose normal path pushes the object directly onto the current CPU’s `free_llist` where a subsequent `unit_alloc()` can pop and reuse it immediately—unlike `bpf_mem_cache_free_rcu()`, which routes through `unit_free_rcu()` to wait for an RCU grace period first.
+
+Kernel engineers call this pattern **type-safe memory reuse** (analogous to `SLAB_TYPESAFE_BY_RCU`): the memory stays allocated to `struct htab_elem` objects of the same Map until an RCU grace period elapses, keeping pointer offsets and object layout valid for the Verifier’s safety proof even when logical key identity moves on.
 :::

@@ -52,7 +52,7 @@ int main(void) {
            slot_count);
     printf("Slot  Raw Little-Endian Bytes    Op   Verifier-Style Assembly\n");
     printf("----  -----------------------    --   "
-           "----------------------------------\n");
+           "------------------------------\n");
     tiny_disasm_program(prog, slot_count);
 
     //> snippet: disasm-guards

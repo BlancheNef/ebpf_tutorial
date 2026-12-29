@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 290" width="680" height="290" role="img" aria-label="Default pre-allocated Hash Map replacement (map_flags = 0): alloc_htab_elem swaps CPU 1&#x27;s spare extra_elems slot into bucket[k] and stashes l_old in extra_elems, keeping memory mapped while allowing immediate slot reuse">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 288" width="680" height="288" role="img" aria-label="Linux Hash Map node replacement reuse: unlinked old_elem returns to CPU 1&#x27;s per-CPU spare slot or freelist where a later replacement can reuse the same address for a different key while memory stays mapped">
   <defs>
     <style>
       @font-face {
@@ -10,62 +10,60 @@
     </style>
     
   </defs>
-  <rect x="0" y="0" width="680" height="290" fill="#ffffff"/>
-  <path d="M 36.00 13.64 C 41.63 14.08, 45.95 18.37, 46.41 24.00 C 46.08 29.63, 41.63 34.50, 36.00 34.13 C 30.37 34.52, 25.69 29.63, 25.60 24.00 C 25.62 18.37, 30.37 13.69, 36.00 13.55 Z" fill="#ffffff" stroke="#161616" stroke-width="1.90" stroke-linecap="round"/>
-  <path d="M 28.66 30.32 Q 36.00 35.42 43.34 30.32" fill="none" stroke="#161616" stroke-width="2.55" stroke-linecap="round"/>
-  <text x="36.0" y="29.5" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">1</text>
-  <text x="52.0" y="29.5" text-anchor="start" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.04em;fill:#161616;">DEFAULT PRE-ALLOCATED SWAP:  alloc_htab_elem()  (flags = 0)</text>
-  <rect x="26.0" y="62.0" width="146.0" height="42.0" fill="#ffffff"/>
-  <path d="M 26.00 62.00 C 50.09 61.71, 74.91 61.92, 99.00 61.63 C 123.09 61.58, 147.91 61.67, 172.00 62.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 26.00 62.00 C 25.76 75.86, 25.80 90.14, 26.00 104.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 172.00 62.00 C 171.66 75.86, 171.85 90.14, 172.00 104.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 25.70 104.00 C 49.89 103.48, 74.81 103.44, 99.00 103.59 C 123.19 103.74, 148.11 103.95, 172.30 104.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 140.00 64.50 C 139.80 76.71, 140.06 89.29, 140.00 101.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="83.0" y="89.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">bucket[k]</text>
-  <rect x="228.0" y="52.0" width="222.0" height="54.0" fill="#ffffff"/>
-  <path d="M 228.00 52.00 C 252.42 52.25, 277.58 52.38, 302.00 52.06 C 326.42 52.39, 351.58 52.53, 376.00 52.26 C 400.42 52.48, 425.58 51.80, 450.00 52.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 228.00 52.00 C 228.22 69.82, 228.12 88.18, 228.00 106.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 450.00 52.00 C 450.32 69.82, 449.69 88.18, 450.00 106.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 227.70 106.00 C 252.19 106.07, 277.41 106.06, 301.90 105.94 C 326.39 105.73, 351.61 105.82, 376.10 105.62 C 400.59 106.07, 425.81 106.25, 450.30 106.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 230.80 77.00 C 254.60 77.31, 279.13 77.29, 302.93 77.30 C 326.74 76.96, 351.26 76.75, 375.07 76.83 C 398.87 77.12, 423.40 77.18, 447.20 77.00" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="339.0" y="70.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">spare from extra_elems[CPU1]</text>
-  <text x="339.0" y="97.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">l_new: key=0 · val=99</text>
-  <path d="M 454.00 73.15 C 456.02 72.01, 458.04 71.11, 460.00 70.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 454.00 79.00 C 456.31 78.99, 458.69 79.04, 461.00 79.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 454.00 84.85 C 455.92 85.80, 458.03 86.90, 460.00 88.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 156.00 78.91 C 158.37 78.77, 160.13 80.63, 160.20 83.00 C 160.31 85.37, 158.37 87.56, 156.00 87.22 C 153.63 87.49, 151.87 85.37, 151.54 83.00 C 151.72 80.63, 153.63 78.49, 156.00 78.72 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
-  <path d="M 152.90 85.67 Q 156.00 87.82 159.10 85.67" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
-  <path d="M 160.90 83.00 L 194.41 83.00 Q 196.00 83.00 196.11 81.25 L 195.98 80.87 Q 196.00 79.00 197.66 79.07 L 221.50 79.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 226.00 79.00 L 217.80 75.00 L 217.80 83.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
-  <text x="99.0" y="144.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">in-flight reader</text>
-  <rect x="26.0" y="152.0" width="146.0" height="42.0" fill="#ffffff"/>
-  <path d="M 26.00 152.00 C 50.09 152.18, 74.91 151.52, 99.00 151.56 C 123.09 151.84, 147.91 151.59, 172.00 152.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 26.00 152.00 C 25.68 165.86, 26.20 180.14, 26.00 194.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 172.00 152.00 C 171.89 165.86, 171.81 180.14, 172.00 194.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 25.70 194.00 C 49.89 193.80, 74.81 193.51, 99.00 193.86 C 123.19 193.55, 148.11 193.97, 172.30 194.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 140.00 154.50 C 139.77 166.71, 140.18 179.29, 140.00 191.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="83.0" y="179.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">CPU 0: R0</text>
-  <rect x="228.0" y="144.0" width="222.0" height="56.0" fill="#ffffff"/>
-  <path d="M 228.00 144.00 C 252.42 143.95, 277.58 143.98, 302.00 143.85 C 326.42 143.91, 351.58 144.18, 376.00 144.00 C 400.42 144.21, 425.58 144.05, 450.00 144.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 228.00 144.00 C 227.67 162.48, 228.27 181.52, 228.00 200.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 450.00 144.00 C 450.30 162.48, 450.30 181.52, 450.00 200.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 227.70 200.00 C 252.19 200.10, 277.41 199.47, 301.90 199.77 C 326.39 199.80, 351.61 200.28, 376.10 200.05 C 400.59 199.91, 425.81 199.86, 450.30 200.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 230.80 170.00 C 254.60 170.40, 279.13 170.21, 302.93 170.35 C 326.74 170.61, 351.26 170.09, 375.07 170.34 C 398.87 170.46, 423.40 169.83, 447.20 170.00" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="339.0" y="163.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">stashed in extra_elems[CPU1]</text>
-  <text x="339.0" y="190.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">l_old  (still mapped pool RAM)</text>
-  <path d="M 156.00 168.42 C 158.37 168.48, 160.37 170.63, 160.22 173.00 C 160.59 175.37, 158.37 177.14, 156.00 177.19 C 153.63 177.27, 151.52 175.37, 151.57 173.00 C 151.63 170.63, 153.63 168.97, 156.00 168.71 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
-  <path d="M 152.90 175.67 Q 156.00 177.82 159.10 175.67" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
-  <path d="M 160.90 173.00 C 180.90 173.33, 201.50 173.12, 221.50 173.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 226.00 173.00 L 217.80 169.00 L 217.80 177.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
-  <path d="M 456.00 173.90 Q 465.25 172.75 474.50 175.10 L 474.50 179.00 L 486.00 172.00 L 474.50 165.00 L 474.50 168.90 Q 465.25 167.25 456.00 170.10 Z" fill="#ffffff" stroke="#161616" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/>
-  <rect x="490.0" y="140.0" width="170.0" height="64.0" fill="#ffffff"/>
-  <path d="M 490.00 140.00 C 518.05 140.10, 546.95 140.08, 575.00 140.28 C 603.05 140.02, 631.95 140.24, 660.00 140.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <path d="M 490.00 140.00 C 489.78 161.12, 490.29 182.88, 490.00 204.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <path d="M 660.00 140.00 C 660.18 161.12, 660.09 182.88, 660.00 204.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <path d="M 489.70 204.00 C 517.85 203.82, 546.85 204.02, 575.00 203.99 C 603.15 203.74, 632.15 204.17, 660.30 204.00" fill="none" stroke="#161616" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
-  <text x="575.0" y="161.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Next CPU 1 update</text>
-  <text x="575.0" y="180.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">can reuse &amp; overwrite</text>
-  <text x="575.0" y="198.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">(no grace-period wait!)</text>
-  <text x="340.0" y="240.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Memory validity: YES (pre-allocated pool stays mapped -&gt; R0 never faults)</text>
-  <text x="340.0" y="266.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Frozen snapshot: NO (use BPF_ATOMIC or bpf_spin_lock for value consistency)</text>
+  <rect x="0" y="0" width="680" height="288" fill="#ffffff"/>
+  <path d="M 34.00 13.64 C 39.63 14.08, 43.95 18.37, 44.41 24.00 C 44.08 29.63, 39.63 34.50, 34.00 34.13 C 28.37 34.52, 23.69 29.63, 23.60 24.00 C 23.62 18.37, 28.37 13.69, 34.00 13.55 Z" fill="#ffffff" stroke="#161616" stroke-width="1.90" stroke-linecap="round"/>
+  <path d="M 26.66 30.32 Q 34.00 35.42 41.34 30.32" fill="none" stroke="#161616" stroke-width="2.55" stroke-linecap="round"/>
+  <text x="34.0" y="29.5" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">1</text>
+  <text x="50.0" y="29.5" text-anchor="start" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.04em;fill:#161616;">REPLACEMENT RETURNS UNLINKED SLOT TO CPU 1 LOCAL CACHE</text>
+  <rect x="26.0" y="58.0" width="146.0" height="42.0" fill="#ffffff"/>
+  <path d="M 26.00 58.00 C 50.09 57.71, 74.91 57.92, 99.00 57.63 C 123.09 57.58, 147.91 57.67, 172.00 58.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 26.00 58.00 C 25.76 71.86, 25.80 86.14, 26.00 100.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 172.00 58.00 C 171.66 71.86, 171.85 86.14, 172.00 100.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 25.70 100.00 C 49.89 99.48, 74.81 99.44, 99.00 99.59 C 123.19 99.74, 148.11 99.95, 172.30 100.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 140.00 60.50 C 139.80 72.71, 140.06 85.29, 140.00 97.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="83.0" y="85.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:17.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">bucket[k]</text>
+  <rect x="224.0" y="52.0" width="224.0" height="50.0" fill="#ffffff"/>
+  <path d="M 224.00 52.00 C 248.64 52.25, 274.03 52.38, 298.67 52.06 C 323.31 52.39, 348.69 52.53, 373.33 52.26 C 397.97 52.48, 423.36 51.80, 448.00 52.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 224.00 52.00 C 224.22 68.50, 224.12 85.50, 224.00 102.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 448.00 52.00 C 448.32 68.50, 447.69 85.50, 448.00 102.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 223.70 102.00 C 248.41 102.07, 273.86 102.06, 298.57 101.94 C 323.27 101.73, 348.73 101.82, 373.43 101.62 C 398.14 102.07, 423.59 102.25, 448.30 102.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="336.0" y="84.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">new_elem: key=0 · val=99</text>
+  <path d="M 452.00 71.15 C 454.03 70.06, 455.99 69.11, 458.00 68.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 452.00 77.00 C 454.31 77.03, 456.69 76.93, 459.00 77.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 452.00 82.85 C 453.97 83.81, 455.98 85.04, 458.00 86.00" fill="none" stroke="#161616" stroke-width="1.40" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 156.00 74.94 C 158.37 74.94, 160.51 76.63, 160.01 79.00 C 160.40 81.37, 158.37 83.49, 156.00 83.06 C 153.63 83.26, 151.51 81.37, 151.80 79.00 C 152.01 76.63, 153.63 74.45, 156.00 74.67 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
+  <path d="M 152.90 81.67 Q 156.00 83.82 159.10 81.67" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
+  <path d="M 160.90 79.00 L 192.97 79.17 Q 194.00 79.00 194.05 77.97 L 193.92 77.91 Q 194.00 77.00 195.11 76.94 L 217.50 77.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 222.00 77.00 L 213.80 73.00 L 213.80 81.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
+  <text x="99.0" y="138.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">in-flight reader</text>
+  <rect x="26.0" y="146.0" width="146.0" height="42.0" fill="#ffffff"/>
+  <path d="M 26.00 146.00 C 50.09 145.90, 74.91 145.92, 99.00 146.26 C 123.09 146.50, 147.91 146.26, 172.00 146.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 26.00 146.00 C 25.92 159.86, 25.89 174.14, 26.00 188.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 172.00 146.00 C 171.89 159.86, 172.35 174.14, 172.00 188.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 25.70 188.00 C 49.89 188.07, 74.81 188.26, 99.00 188.11 C 123.19 188.41, 148.11 187.83, 172.30 188.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 140.00 148.50 C 140.12 160.71, 139.73 173.29, 140.00 185.50" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="83.0" y="173.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:16.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">CPU 0: R0</text>
+  <rect x="224.0" y="138.0" width="224.0" height="56.0" fill="#ffffff"/>
+  <path d="M 224.00 138.00 C 248.64 137.87, 274.03 137.66, 298.67 138.04 C 323.31 137.66, 348.69 137.94, 373.33 137.87 C 397.97 137.65, 423.36 137.78, 448.00 138.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 224.00 138.00 C 224.12 156.48, 223.64 175.52, 224.00 194.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 448.00 138.00 C 448.27 156.48, 447.98 175.52, 448.00 194.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 223.70 194.00 C 248.41 194.27, 273.86 194.16, 298.57 194.16 C 323.27 194.51, 348.73 193.99, 373.43 194.28 C 398.14 194.51, 423.59 194.17, 448.30 194.00" fill="none" stroke="#161616" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 226.80 164.00 C 250.82 164.08, 275.58 163.58, 299.60 163.82 C 323.62 163.84, 348.38 164.22, 372.40 164.04 C 396.42 163.93, 421.18 163.89, 445.20 164.00" fill="none" stroke="#161616" stroke-width="1.60" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="336.0" y="157.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:13.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">CPU 1 extra_elems / free_llist</text>
+  <text x="336.0" y="184.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:15.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">old_elem  (stays mapped RAM)</text>
+  <path d="M 156.00 162.99 C 158.37 162.99, 160.37 164.63, 160.58 167.00 C 160.24 169.37, 158.37 171.28, 156.00 171.52 C 153.63 171.56, 151.63 169.37, 151.45 167.00 C 151.50 164.63, 153.63 162.93, 156.00 162.69 Z" fill="#ffffff" stroke="#161616" stroke-width="2.05" stroke-linecap="round"/>
+  <path d="M 152.90 169.67 Q 156.00 171.82 159.10 169.67" fill="none" stroke="#161616" stroke-width="2.70" stroke-linecap="round"/>
+  <path d="M 160.90 167.00 C 179.58 166.70, 198.82 167.08, 217.50 167.00" fill="none" stroke="#161616" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 222.00 167.00 L 213.80 163.00 L 213.80 171.00 Z" fill="#161616" stroke="#161616" stroke-width="1.1" stroke-linejoin="round"/>
+  <path d="M 454.00 167.90 Q 463.25 166.75 472.50 169.10 L 472.50 173.00 L 484.00 166.00 L 472.50 159.00 L 472.50 162.90 Q 463.25 161.25 454.00 164.10 Z" fill="#ffffff" stroke="#161616" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/>
+  <rect x="488.0" y="134.0" width="172.0" height="64.0" fill="#ffffff"/>
+  <path d="M 488.00 134.00 C 516.38 133.78, 545.62 133.89, 574.00 133.89 C 602.38 133.77, 631.62 134.29, 660.00 134.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <path d="M 488.00 134.00 C 487.99 155.12, 487.63 176.88, 488.00 198.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <path d="M 660.00 134.00 C 659.86 155.12, 659.70 176.88, 660.00 198.00" fill="none" stroke="#161616" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <path d="M 487.70 198.00 C 516.18 197.80, 545.52 198.30, 574.00 198.22 C 602.48 198.38, 631.82 197.77, 660.30 198.00" fill="none" stroke="#161616" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5.5 4.5"/>
+  <text x="574.0" y="155.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">② Next CPU 1 update</text>
+  <text x="574.0" y="174.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">can reuse same slot</text>
+  <text x="574.0" y="192.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">for a different key</text>
+  <text x="340.0" y="236.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.0px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Three distinct events:  unlinked from table  !=  reused by allocator  !=  pages freed</text>
+  <text x="340.0" y="262.0" text-anchor="middle" style="font-family:'Patrick Hand', sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0.02em;fill:#161616;">Delayed page reclamation prevents faults on R0, not key reuse.</text>
 </svg>

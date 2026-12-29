@@ -4,6 +4,7 @@
 // errno and return-code assertions.
 #define _GNU_SOURCE
 #include "raw_bpf.h"
+#include "tiny_disasm.h"
 #include <stdio.h>
 
 static void dump_ldimm64_bytes(const char *label, const struct bpf_insn pair[2]) {
@@ -283,6 +284,9 @@ int main(void) {
     dump_ldimm64_bytes("BPF_LD_IMM64(R1, 3)", plain_num);
     dump_ldimm64_bytes("BPF_LD_MAP_FD(R1, 3)", map_reloc);
     printf("    -> Notice Byte 1 flips from 0x01 (src_reg=0) to 0x11 (src_reg=1 = BPF_PSEUDO_MAP_FD)!\n");
+    printf("    Disassembled via shared tiny_disasm.h:\n");
+    tiny_disasm_listing(plain_num, 2);
+    tiny_disasm_listing(map_reloc, 2);
 
     int array_fd = -1;
     int rc = demo_array_and_hash_maps(&array_fd);

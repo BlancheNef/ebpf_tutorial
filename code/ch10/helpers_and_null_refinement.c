@@ -4,6 +4,7 @@
 // refinement (`map_value_or_null` -> `map_value`), and missing-key XDP policy.
 #define _GNU_SOURCE
 #include "raw_bpf.h"
+#include "tiny_disasm.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -12,71 +13,6 @@ struct xdp_stats {
     uint64_t packets;  /* offset +0: total valid packets (>= 15 bytes) */
     uint64_t tag_sum;  /* offset +8: sum of single tag byte pkt[14]    */
 };
-
-/* Compact disassembler supporting 2-slot LD_IMM64 / BPF_LD_MAP_FD and helper names. */
-static void print_ch10_prog(const struct bpf_insn *insns, size_t cnt) {
-    static const char *const sz_str[4] = {
-        [BPF_W >> 3] = "u32", [BPF_H >> 3] = "u16",
-        [BPF_B >> 3] = "u8",  [BPF_DW >> 3] = "u64",
-    };
-    for (size_t pc = 0; pc < cnt; pc++) {
-        const struct bpf_insn *in = &insns[pc];
-        uint8_t cls = BPF_CLASS(in->code);
-
-        if (in->code == (BPF_LD | BPF_DW | BPF_IMM) && pc + 1 < cnt) {
-            if (in->src_reg == BPF_PSEUDO_MAP_FD) {
-                printf("  %2zu: (%02x) r%u = map_fd(%d)  [2-slot BPF_LD_MAP_FD]\n",
-                       pc, in->code, in->dst_reg, in->imm);
-            } else {
-                uint64_t v = ((uint64_t)(uint32_t)insns[pc + 1].imm << 32) |
-                             (uint32_t)in->imm;
-                printf("  %2zu: (%02x) r%u = 0x%llx ll\n",
-                       pc, in->code, in->dst_reg, (unsigned long long)v);
-            }
-            pc += 1; /* skip companion slot */
-            continue;
-        }
-
-        printf("  %2zu: (%02x) ", pc, in->code);
-        if (cls == BPF_LDX) {
-            printf("r%u = *(%s *)(r%u %+d)\n",
-                   in->dst_reg, sz_str[BPF_SIZE(in->code) >> 3], in->src_reg, in->off);
-        } else if (cls == BPF_STX) {
-            printf("*(%s *)(r%u %+d) = r%u\n",
-                   sz_str[BPF_SIZE(in->code) >> 3], in->dst_reg, in->off, in->src_reg);
-        } else if (cls == BPF_ST) {
-            printf("*(%s *)(r%u %+d) = %d\n",
-                   sz_str[BPF_SIZE(in->code) >> 3], in->dst_reg, in->off, in->imm);
-        } else if (in->code == (BPF_ALU64 | BPF_MOV | BPF_X)) {
-            printf("r%u = r%u\n", in->dst_reg, in->src_reg);
-        } else if (in->code == (BPF_ALU64 | BPF_MOV | BPF_K)) {
-            printf("r%u = %d\n", in->dst_reg, in->imm);
-        } else if (in->code == (BPF_ALU64 | BPF_ADD | BPF_K)) {
-            printf("r%u += %d\n", in->dst_reg, in->imm);
-        } else if (in->code == (BPF_ALU64 | BPF_ADD | BPF_X)) {
-            printf("r%u += r%u\n", in->dst_reg, in->src_reg);
-        } else if (in->code == (BPF_JMP | BPF_JGT | BPF_X)) {
-            printf("if r%u > r%u goto pc%+d  [-> %zu]\n",
-                   in->dst_reg, in->src_reg, in->off, pc + 1 + (size_t)in->off);
-        } else if (in->code == (BPF_JMP | BPF_JEQ | BPF_K)) {
-            printf("if r%u == %d goto pc%+d  [-> %zu]\n",
-                   in->dst_reg, in->imm, in->off, pc + 1 + (size_t)in->off);
-        } else if (in->code == (BPF_JMP | BPF_JA)) {
-            printf("goto pc%+d  [-> %zu]\n", in->off, pc + 1 + (size_t)in->off);
-        } else if (in->code == (BPF_JMP | BPF_CALL)) {
-            const char *name = (in->imm == BPF_FUNC_map_lookup_elem)
-                                   ? "bpf_map_lookup_elem"
-                               : (in->imm == BPF_FUNC_ktime_get_ns)
-                                   ? "bpf_ktime_get_ns"
-                                   : "helper";
-            printf("call %s#%d\n", name, in->imm);
-        } else if (in->code == (BPF_JMP | BPF_EXIT)) {
-            printf("exit\n");
-        } else {
-            printf("opcode 0x%02x\n", in->code);
-        }
-    }
-}
 
 /* Pitfall B program: lookup key 0, then read [r0 + 0] with NO `if r0 == 0` check. */
 static void build_no_null_check_prog(struct bpf_insn out[9], int map_fd) {
@@ -142,7 +78,7 @@ int main(void) {
     struct bpf_insn preview[23];
     build_xdp_stats_prog(preview, 3);
     printf("[1] Disassembly of Our 23-Slot XDP Map Telemetry Program:\n");
-    print_ch10_prog(preview, 23);
+    tiny_disasm_listing(preview, 23);
 
     /* Create our 4-bucket Hash Map ('xdp_stats') — starts logically empty! */
     int map_fd = raw_bpf_map_create(BPF_MAP_TYPE_HASH,

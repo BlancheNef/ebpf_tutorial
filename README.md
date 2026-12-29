@@ -28,7 +28,7 @@ ebpf_learning/
 │   ├── part3-minibpf-and-kernel/      # Parts III–VI: Loaders, minibpf, Verifier & JIT
 │   └── appendix/                      # Living RFC 9669 & Linux UAPI ISA desk card (A1)
 ├── code/
-│   ├── include/                       # Shared headers: bpf_insn_macros.h (Ch 5+) & raw_bpf.h (Ch 6+)
+│   ├── include/                       # Shared headers: bpf_insn_macros.h, tiny_disasm.h (Ch 5+) & raw_bpf.h (Ch 6+)
 │   ├── ch01/                          # Ch 1: 16-byte raw sys_bpf() probe (knock_bpf.c)
 │   ├── ch02/                          # Ch 2: Live kernel territory surveyor (survey_territory.c)
 │   ├── ch03/                          # Ch 3: Virtual CPU register & 512B stack model (toy_cpu.c)

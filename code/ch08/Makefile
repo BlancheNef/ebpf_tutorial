@@ -6,7 +6,7 @@ TARGET  := verifier_conversations
 
 all: $(TARGET)
 
-$(TARGET): verifier_conversations.c ../include/raw_bpf.h ../include/bpf_insn_macros.h
+$(TARGET): verifier_conversations.c ../include/raw_bpf.h ../include/bpf_insn_macros.h ../include/tiny_disasm.h
 	$(CC) $(CFLAGS) -o $@ verifier_conversations.c
 
 run: $(TARGET)

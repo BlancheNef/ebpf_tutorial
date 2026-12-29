@@ -8,6 +8,7 @@
 //   Case 6: Bounded loop + 8B stack spill (`BPF_DW`)-> APPROVED ("fp-8=10", static R0 = 30 & runtime R0 = 30!)
 #define _GNU_SOURCE
 #include "raw_bpf.h"
+#include "tiny_disasm.h"
 #include <stdbool.h>
 #include <stdio.h>
 
@@ -20,38 +21,6 @@ struct verifier_case {
     const char           *expect_log_substr;
     uint32_t              expect_retval;
 };
-
-/* Minimal instruction printer for the small programs in this chapter. */
-static void print_mini_prog(const struct bpf_insn *insns, uint32_t cnt) {
-    for (uint32_t pc = 0; pc < cnt; pc++) {
-        const struct bpf_insn *in = &insns[pc];
-        printf("      %u: (%02x) ", pc, in->code);
-        if (in->code == (BPF_ALU64 | BPF_MOV | BPF_X)) {
-            printf("r%u = r%u\n", in->dst_reg, in->src_reg);
-        } else if (in->code == (BPF_ALU64 | BPF_MOV | BPF_K)) {
-            printf("r%u = %d\n", in->dst_reg, in->imm);
-        } else if (in->code == (BPF_ALU64 | BPF_ADD | BPF_X)) {
-            printf("r%u += r%u\n", in->dst_reg, in->src_reg);
-        } else if (in->code == (BPF_ALU64 | BPF_SUB | BPF_K)) {
-            printf("r%u -= %d\n", in->dst_reg, in->imm);
-        } else if (in->code == (BPF_ST | BPF_MEM | BPF_W)) {
-            printf("*(u32 *)(r%u %+d) = %d\n", in->dst_reg, in->off, in->imm);
-        } else if (in->code == (BPF_ST | BPF_MEM | BPF_DW)) {
-            printf("*(u64 *)(r%u %+d) = %d\n", in->dst_reg, in->off, in->imm);
-        } else if (in->code == (BPF_LDX | BPF_MEM | BPF_W)) {
-            printf("r%u = *(u32 *)(r%u %+d)\n", in->dst_reg, in->src_reg, in->off);
-        } else if (in->code == (BPF_LDX | BPF_MEM | BPF_DW)) {
-            printf("r%u = *(u64 *)(r%u %+d)\n", in->dst_reg, in->src_reg, in->off);
-        } else if (in->code == (BPF_JMP | BPF_JNE | BPF_K)) {
-            printf("if r%u != %d goto pc%+d  [-> %d]\n",
-                   in->dst_reg, in->imm, in->off, (int)pc + 1 + in->off);
-        } else if (in->code == (BPF_JMP | BPF_EXIT)) {
-            printf("exit\n");
-        } else {
-            printf("opcode 0x%02x\n", in->code);
-        }
-    }
-}
 
 int main(void) {
     const uint32_t trace_level = 2; /* BPF_LOG_LEVEL2 verbose state tracking */
@@ -142,7 +111,7 @@ int main(void) {
         printf("[%s]\n", c->title);
         printf("  Lesson : %s\n", c->expected_lesson);
         printf("  Code   :\n");
-        print_mini_prog(c->insns, c->insn_cnt);
+        tiny_disasm_listing(c->insns, c->insn_cnt);
 
         int fd = raw_bpf_prog_load(BPF_PROG_TYPE_SOCKET_FILTER,
                                    c->insns, c->insn_cnt, "ch08_case",

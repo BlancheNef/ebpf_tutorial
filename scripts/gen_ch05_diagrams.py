@@ -47,8 +47,8 @@ def draw_bit_slice_tables() -> None:
     s.box(tx, ty, cw * 8, th)
     s.hatch_rect(tx + cw * 7, ty, cw, th, spacing=6.0)
 
-    idx_labels = ["[0]", "[1]", "[2]", "[3]", "4..10", "[11]", "[13]", "14..15"]
-    val_labels = ['"+="', '"-="', '"*="', '"/="', "...", '"="', '"end"', "NULL"]
+    idx_labels = ["[0]", "[1]", "[2]", "[3]", "4..10", "[11]", "[12]", "13..15"]
+    val_labels = ['"+="', '"-="', '"*="', '"/="', "...", '"="', '"s>>="', "NULL"]
 
     for i in range(8):
         if i > 0:

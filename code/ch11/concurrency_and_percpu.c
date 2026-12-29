@@ -4,6 +4,7 @@
 // `BPF_MAP_TYPE_PERCPU_ARRAY` lanes, with strict syscall and verdict verification.
 #define _GNU_SOURCE
 #include "raw_bpf.h"
+#include "tiny_disasm.h"
 #include <pthread.h>
 #include <sched.h>
 #include <stdbool.h>
@@ -11,44 +12,6 @@
 
 #define MAX_WORKERS     8
 #define RUNS_PER_WORKER 250000U
-
-/* Compact disassembler supporting BPF_LD_MAP_FD and BPF_ATOMIC (`lock +=`). */
-static void print_ch11_prog(const struct bpf_insn *insns, size_t cnt) {
-    for (size_t pc = 0; pc < cnt; pc++) {
-        const struct bpf_insn *in = &insns[pc];
-        if (in->code == (BPF_LD | BPF_DW | BPF_IMM) && pc + 1 < cnt) {
-            printf("  %2zu: (%02x) r%u = map_fd(%d)  [2-slot BPF_LD_MAP_FD]\n",
-                   pc, in->code, in->dst_reg, in->imm);
-            pc += 1;
-            continue;
-        }
-        printf("  %2zu: (%02x) ", pc, in->code);
-        if (in->code == (BPF_ST | BPF_W | BPF_MEM)) {
-            printf("*(u32 *)(r%u %+d) = %d\n", in->dst_reg, in->off, in->imm);
-        } else if (in->code == (BPF_ALU64 | BPF_MOV | BPF_X)) {
-            printf("r%u = r%u\n", in->dst_reg, in->src_reg);
-        } else if (in->code == (BPF_ALU64 | BPF_MOV | BPF_K)) {
-            printf("r%u = %d\n", in->dst_reg, in->imm);
-        } else if (in->code == (BPF_ALU64 | BPF_ADD | BPF_K)) {
-            printf("r%u += %d\n", in->dst_reg, in->imm);
-        } else if (in->code == (BPF_LDX | BPF_DW | BPF_MEM)) {
-            printf("r%u = *(u64 *)(r%u %+d)\n", in->dst_reg, in->src_reg, in->off);
-        } else if (in->code == (BPF_STX | BPF_DW | BPF_MEM)) {
-            printf("*(u64 *)(r%u %+d) = r%u\n", in->dst_reg, in->off, in->src_reg);
-        } else if (in->code == (BPF_STX | BPF_DW | BPF_ATOMIC) && in->imm == BPF_ADD) {
-            printf("lock *(u64 *)(r%u %+d) += r%u\n", in->dst_reg, in->off, in->src_reg);
-        } else if (in->code == (BPF_JMP | BPF_JEQ | BPF_K)) {
-            printf("if r%u == %d goto pc%+d  [-> %zu]\n",
-                   in->dst_reg, in->imm, in->off, pc + 1 + (size_t)in->off);
-        } else if (in->code == (BPF_JMP | BPF_CALL)) {
-            printf("call bpf_map_lookup_elem#%d\n", in->imm);
-        } else if (in->code == (BPF_JMP | BPF_EXIT)) {
-            printf("exit\n");
-        } else {
-            printf("opcode 0x%02x\n", in->code);
-        }
-    }
-}
 
 //> snippet: counter-progs
 /* Build an 11- or 12-slot XDP counter program:
@@ -238,11 +201,11 @@ int main(void) {
 
     printf("[1] Plain Read-Add-Write Bytecode (%zu slots — safe ONLY on Per-CPU Maps!):\n",
            plain_cnt);
-    print_ch11_prog(plain_preview, plain_cnt);
+    tiny_disasm_listing(plain_preview, plain_cnt);
 
     printf("\n[2] Atomic `BPF_ATOMIC_OP` Bytecode (%zu slots — hardware `lock +=`):\n",
            atomic_cnt);
-    print_ch11_prog(atomic_preview, atomic_cnt);
+    tiny_disasm_listing(atomic_preview, atomic_cnt);
 
     int possible_cpus = raw_bpf_num_possible_cpus();
     int usable_cpus[MAX_WORKERS];

@@ -98,9 +98,12 @@ Remember our 16-byte, two-slot **`LD_IMM64`** instruction (`opcode = 0x18`) from
 
 When User Space wants `R1` to point to the kernel Map behind `map_fd`, it emits that exact same 16-byte `LD_IMM64` instruction—except it sets **`src_reg = BPF_PSEUDO_MAP_FD` (`1`)** and places `map_fd` in Slot 0’s `imm` field!
 
-Because our Chapter 5 `bpf_insn_macros.h` header already defined `BPF_LD_IMM64_RAW(DST, SRC, IMM64)`, adding the kernel’s official **`BPF_LD_MAP_FD(DST, MAP_FD)`** macro to **`code/include/bpf_insn_macros.h`** takes just two lines:
+Because our Chapter 5 `bpf_insn_macros.h` header already defined `BPF_LD_IMM64_RAW(DST, SRC, IMM64)`, adding the kernel’s official **`BPF_LD_MAP_FD(DST, MAP_FD)`** macro to **`code/include/bpf_insn_macros.h`** takes just two lines—and we extend our shared **`code/include/tiny_disasm.h`** disassembler at the same time so `src_reg = 1` formats as `map_fd(...)` instead of a plain 64-bit integer:
 
-```{.c snippet="code/include/bpf_insn_macros.h" region="macro-ld-map-fd" location="code/include/bpf_insn_macros.h" note="Set src_reg = BPF_PSEUDO_MAP_FD (1) so BPF_PROG_LOAD rewrites MAP_FD into struct bpf_map *"}
+```{.c snippet="code/include/bpf_insn_macros.h" region="macro-ld-map-fd" location="code/include/bpf_insn_macros.h · BPF_LD_MAP_FD" note="Set src_reg = BPF_PSEUDO_MAP_FD (1) so BPF_PROG_LOAD rewrites MAP_FD into struct bpf_map *"}
+```
+
+```{.c snippet="code/include/tiny_disasm.h" region="disasm-pseudo-map" location="code/include/tiny_disasm.h · tiny_disasm_pseudo_ldimm64()" note="Teach our shared Chapter 5 disassembler to recognize BPF_PSEUDO_MAP_FD and BPF_PSEUDO_MAP_VALUE"}
 ```
 
 ::: {.aside}
@@ -120,6 +123,9 @@ Run `make -C code/ch09 run` to see the single nibble difference in Byte 1:
     BPF_LD_IMM64(R1, 3)          : 18 01 00 00 03 00 00 00 | 00 00 00 00 00 00 00 00  (src_reg=0, dst_reg=1, imm=3)
     BPF_LD_MAP_FD(R1, 3)         : 18 11 00 00 03 00 00 00 | 00 00 00 00 00 00 00 00  (src_reg=1, dst_reg=1, imm=3)
     -> Notice Byte 1 flips from 0x01 (src_reg=0) to 0x11 (src_reg=1 = BPF_PSEUDO_MAP_FD)!
+    Disassembled via shared tiny_disasm.h:
+   0: (18) r1 = 0x3 ll
+   0: (18) r1 = map_fd(3)  [BPF_PSEUDO_MAP_FD]
 ```
 
 ### What `resolve_pseudo_ldimm64()` does inside Ring 0

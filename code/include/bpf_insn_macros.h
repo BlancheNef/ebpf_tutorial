@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 //> snippet: macro-alu-mov
-/* 64-bit and 32-bit register/immediate moves (`dst = src` / `dst = imm`) */
+/* 64-bit and 32-bit moves (`dst = src` / `dst = imm`) */
 #define BPF_MOV64_REG(DST, SRC)                                  \
     ((struct bpf_insn){                                          \
         .code = BPF_ALU64 | BPF_MOV | BPF_X,                     \
@@ -24,7 +24,7 @@
         .code = BPF_ALU | BPF_MOV | BPF_K,                       \
         .dst_reg = (DST), .src_reg = 0, .off = 0, .imm = (IMM) })
 
-/* General 64-bit and 32-bit ALU operations (`dst OP= src` / `dst OP= imm`) */
+/* 64-bit and 32-bit ALU operations (`dst OP= src` / `dst OP= imm`) */
 #define BPF_ALU64_REG(OP, DST, SRC)                              \
     ((struct bpf_insn){                                          \
         .code = BPF_ALU64 | BPF_OP(OP) | BPF_X,                  \
@@ -42,7 +42,7 @@
 //< snippet: macro-alu-mov
 
 //> snippet: macro-mem-ldimm64
-/* Standard `[reg + off]` memory loads and stores (SIZE: BPF_B, BPF_H, BPF_W, BPF_DW) */
+/* Standard `[reg + off]` loads & stores (BPF_B, BPF_H, BPF_W, BPF_DW) */
 #define BPF_LDX_MEM(SIZE, DST, SRC, OFF)                         \
     ((struct bpf_insn){                                          \
         .code = BPF_LDX | BPF_SIZE(SIZE) | BPF_MEM,              \
@@ -58,7 +58,7 @@
         .code = BPF_ST | BPF_SIZE(SIZE) | BPF_MEM,               \
         .dst_reg = (DST), .src_reg = 0, .off = (OFF), .imm = (IMM) })
 
-/* Wide 16-byte load (`LD_IMM64`): expands to TWO consecutive struct bpf_insn slots! */
+/* Wide 16-byte load (`LD_IMM64`): expands to TWO insn slots! */
 #define BPF_LD_IMM64_RAW(DST, SRC, IMM64)                        \
     ((struct bpf_insn){                                          \
         .code = BPF_LD | BPF_DW | BPF_IMM,                       \
@@ -72,13 +72,13 @@
 //< snippet: macro-mem-ldimm64
 
 //> snippet: macro-ld-map-fd
-/* Pseudo LD_IMM64 (`src_reg = 1`): kernel replaces `MAP_FD` with `struct bpf_map *`! */
+/* Pseudo LD_IMM64 (`src_reg = 1`): resolves MAP_FD to `bpf_map *` */
 #define BPF_LD_MAP_FD(DST, MAP_FD) \
     BPF_LD_IMM64_RAW(DST, BPF_PSEUDO_MAP_FD, (uint32_t)(MAP_FD))
 //< snippet: macro-ld-map-fd
 
 //> snippet: macro-atomic
-/* Multi-CPU atomic memory update (`lock *(SIZE *)(dst + off) OP= src`, RFC 9669 §5.3) */
+/* Multi-CPU atomic update (`lock *(SIZE *)(dst + off) OP= src`) */
 #define BPF_ATOMIC_OP(SIZE, OP, DST, SRC, OFF)                   \
     ((struct bpf_insn){                                          \
         .code = BPF_STX | BPF_SIZE(SIZE) | BPF_ATOMIC,           \
@@ -86,7 +86,7 @@
 //< snippet: macro-atomic
 
 //> snippet: macro-jmp-call
-/* Unconditional & conditional branches (`target = PC + 1 + OFF`), helper calls, exit */
+/* Branches (`target = PC + 1 + OFF`), helper calls, and exit */
 #define BPF_JMP_A(OFF)                                           \
     ((struct bpf_insn){                                          \
         .code = BPF_JMP | BPF_JA,                                \

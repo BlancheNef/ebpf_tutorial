@@ -6,7 +6,7 @@ TARGET  := tiny_disasm
 
 all: $(TARGET)
 
-$(TARGET): tiny_disasm.c ../include/bpf_insn_macros.h
+$(TARGET): tiny_disasm.c ../include/bpf_insn_macros.h ../include/tiny_disasm.h
 	$(CC) $(CFLAGS) -o $@ tiny_disasm.c
 
 run: $(TARGET)

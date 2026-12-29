@@ -6,7 +6,7 @@ TARGET  := helpers_and_null_refinement
 
 all: $(TARGET)
 
-$(TARGET): helpers_and_null_refinement.c ../include/raw_bpf.h ../include/bpf_insn_macros.h
+$(TARGET): helpers_and_null_refinement.c ../include/raw_bpf.h ../include/bpf_insn_macros.h ../include/tiny_disasm.h
 	$(CC) $(CFLAGS) -o $@ helpers_and_null_refinement.c
 
 run: $(TARGET)

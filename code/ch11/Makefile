@@ -7,7 +7,7 @@ TARGET  := concurrency_and_percpu
 
 all: $(TARGET)
 
-$(TARGET): concurrency_and_percpu.c ../include/raw_bpf.h ../include/bpf_insn_macros.h
+$(TARGET): concurrency_and_percpu.c ../include/raw_bpf.h ../include/bpf_insn_macros.h ../include/tiny_disasm.h
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
 
 run: $(TARGET)

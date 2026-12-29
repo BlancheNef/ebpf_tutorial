@@ -74,9 +74,12 @@ Linux gives us two non-sleeping designs—one in the instruction set, and one in
 
 ### Fix 1: Hardware atomic instructions (`BPF_ATOMIC`)
 
-Our three-instruction counter lost updates because loading (`0x79`), adding `1` (`0x07`), and storing (`0x7b`) are three separate instructions. To collapse read-add-write into **one indivisible hardware operation**, RFC 9669 §5.3 defines the **`BPF_ATOMIC` (`0xc0`)** memory mode. Combining `BPF_STX` (`0x03`), `BPF_DW` (`0x18`), and `BPF_ATOMIC` (`0xc0`) yields opcode **`0xdb`** (`imm = BPF_ADD = 0x00`), which we add to `code/include/bpf_insn_macros.h`:
+Our three-instruction counter lost updates because loading (`0x79`), adding `1` (`0x07`), and storing (`0x7b`) are three separate instructions. To collapse read-add-write into **one indivisible hardware operation**, RFC 9669 §5.3 defines the **`BPF_ATOMIC` (`0xc0`)** memory mode. Combining `BPF_STX` (`0x03`), `BPF_DW` (`0x18`), and `BPF_ATOMIC` (`0xc0`) yields opcode **`0xdb`** (`imm = BPF_ADD = 0x00`), which we add to `code/include/bpf_insn_macros.h` alongside its decoder in `code/include/tiny_disasm.h`:
 
-```{.c snippet="code/include/bpf_insn_macros.h" region="macro-atomic" location="code/include/bpf_insn_macros.h" note="Single-instruction multi-CPU atomic memory update (`0xdb` for 64-bit, `0xc3` for 32-bit)"}
+```{.c snippet="code/include/bpf_insn_macros.h" region="macro-atomic" location="code/include/bpf_insn_macros.h · BPF_ATOMIC_OP" note="Single-instruction multi-CPU atomic memory update (`0xdb` for 64-bit, `0xc3` for 32-bit)"}
+```
+
+```{.c snippet="code/include/tiny_disasm.h" region="disasm-atomic" location="code/include/tiny_disasm.h · tiny_disasm_atomic()" note="Extend our shared disassembler to decode 32-bit and 64-bit BPF_ATOMIC updates"}
 ```
 
 On x86-64, the JIT compiles `BPF_ATOMIC_OP(BPF_DW, BPF_ADD, BPF_REG_0, BPF_REG_1, 0)` into **`lock add qword ptr [rax + 0], rdi`** (`lock *(u64 *)(r0 + 0) += r1` in Verifier logs). The hardware `lock` prefix forces CPUs to serialize exclusive ownership of that **64-byte cache line** across every read-add-write step. Every increment is preserved—at the hardware cost of bouncing one contended cache line across CPUs whenever many CPUs update the same counter simultaneously.

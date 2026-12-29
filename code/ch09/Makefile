@@ -6,7 +6,7 @@ TARGET  := maps_and_relocs
 
 all: $(TARGET)
 
-$(TARGET): maps_and_relocs.c ../include/raw_bpf.h ../include/bpf_insn_macros.h
+$(TARGET): maps_and_relocs.c ../include/raw_bpf.h ../include/bpf_insn_macros.h ../include/tiny_disasm.h
 	$(CC) $(CFLAGS) -o $@ maps_and_relocs.c
 
 run: $(TARGET)

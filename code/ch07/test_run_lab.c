@@ -6,6 +6,7 @@
 // 100,000-iteration cumulative in-place editing (`0x30`) and timing.
 #define _GNU_SOURCE
 #include "raw_bpf.h"
+#include "tiny_disasm.h"
 #include <stdbool.h>
 #include <stdio.h>
 
@@ -17,43 +18,6 @@ static const char *xdp_action_name(uint32_t act) {
     case XDP_TX:       return "XDP_TX (3)";
     case XDP_REDIRECT: return "XDP_REDIRECT (4)";
     default:           return "UNKNOWN";
-    }
-}
-
-/* Compact disassembler helper for the instructions used in this chapter. */
-static void print_prog_listing(const struct bpf_insn *insns, size_t cnt) {
-    static const char *const sz_str[4] = {
-        [BPF_W >> 3] = "u32", [BPF_H >> 3] = "u16",
-        [BPF_B >> 3] = "u8",  [BPF_DW >> 3] = "u64",
-    };
-    for (size_t pc = 0; pc < cnt; pc++) {
-        const struct bpf_insn *in = &insns[pc];
-        uint8_t cls = BPF_CLASS(in->code);
-        printf("  %2zu: (%02x) ", pc, in->code);
-        if (cls == BPF_LDX) {
-            printf("r%u = *(%s *)(r%u %+d)\n",
-                   in->dst_reg, sz_str[BPF_SIZE(in->code) >> 3], in->src_reg, in->off);
-        } else if (cls == BPF_STX) {
-            printf("*(%s *)(r%u %+d) = r%u\n",
-                   sz_str[BPF_SIZE(in->code) >> 3], in->dst_reg, in->off, in->src_reg);
-        } else if (in->code == (BPF_ALU64 | BPF_MOV | BPF_X)) {
-            printf("r%u = r%u\n", in->dst_reg, in->src_reg);
-        } else if (in->code == (BPF_ALU64 | BPF_MOV | BPF_K)) {
-            printf("r%u = %d\n", in->dst_reg, in->imm);
-        } else if (in->code == (BPF_ALU64 | BPF_ADD | BPF_K)) {
-            printf("r%u += %d\n", in->dst_reg, in->imm);
-        } else if (in->code == (BPF_ALU64 | BPF_ADD | BPF_X)) {
-            printf("r%u += r%u\n", in->dst_reg, in->src_reg);
-        } else if (in->code == (BPF_JMP | BPF_JGT | BPF_X)) {
-            printf("if r%u > r%u goto pc%+d  [-> %zu]\n",
-                   in->dst_reg, in->src_reg, in->off, pc + 1 + (size_t)in->off);
-        } else if (in->code == (BPF_JMP | BPF_JA)) {
-            printf("goto pc%+d  [-> %zu]\n", in->off, pc + 1 + (size_t)in->off);
-        } else if (in->code == (BPF_JMP | BPF_EXIT)) {
-            printf("exit\n");
-        } else {
-            printf("opcode 0x%02x\n", in->code);
-        }
     }
 }
 
@@ -91,7 +55,7 @@ int main(void) {
 
     size_t insn_cnt = sizeof(xdp_prog) / sizeof(xdp_prog[0]);
     printf("[1] Disassembly of Our %zu-Instruction XDP Packet Rewriter:\n", insn_cnt);
-    print_prog_listing(xdp_prog, insn_cnt);
+    tiny_disasm_listing(xdp_prog, insn_cnt);
 
     char log_buf[8192];
     int prog_fd = raw_bpf_prog_load(BPF_PROG_TYPE_XDP,

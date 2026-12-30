@@ -9,205 +9,217 @@ subtitle: "Part II · Speaking Raw eBPF"
 [— Linus Torvalds]{.epigraph-author}
 :::
 
-Every eBPF program we ran in Chapters 6, 7, and 8 had one major limitation: **it forgot everything the instant it finished.**
+Every program we ran across Chapters 6, 7, and 8 shared one major limitation: it forgot everything the instant it finished.
 
-When an XDP packet arrives or a socket filter runs, your program gets fresh registers (`R1` and `R10`) and a private 512-byte stack. A few nanoseconds later, `exit` runs and that entire stack frame vanishes. Worse still, no User Space tool can ever read your program’s private stack.
+When a packet arrives or a socket filter runs, your bytecode starts with two initialized registers (`R1` and `R10`) and a private 512-byte stack. Nanoseconds later, `exit` executes and that entire stack frame vanishes. Worse still, no user-space process can ever inspect a running program’s private stack.
 
-Real systems tools need memory that **survives across millions of events** and **can be shared safely between Ring 0 and User Space**:
+Useful kernel tools need memory that survives across millions of events and can be read or updated safely from user space:
 
-* A packet counter needs to add `+1` on every incoming packet and let a User Space dashboard read the running total once per second.
-* A firewall needs User Space to insert blocked IPv4 addresses into a lookup table while live network packets check that table at millions of packets per second.
+* A packet counter needs to add one on every arriving frame and let a user-space monitor read the running total once per second.
+* A packet filter needs user space to insert blocked IPv4 addresses into a table while Ring 0 checks that table at wire speed.
 
-Linux provides this persistent, shared memory through **eBPF Maps**—independent kernel data structures created via `sys_bpf(BPF_MAP_CREATE, ...)`. In this chapter, we will compare the two most important Map types (**Array Maps** and **Hash Maps**), drive both from User Space through `code/include/raw_bpf.h`, and uncover the load-time **relocation** handshake (`BPF_PSEUDO_MAP_FD`) that turns a process-local integer file descriptor into a real 64-bit `struct bpf_map *` pointer inside your bytecode.
+Linux provides persistent, shared state through **eBPF Maps**—independent kernel objects created via `BPF_MAP_CREATE`. In this chapter, we compare the two workhorse Map layouts (Array Maps and Hash Maps), drive both from user space, and trace the load-time **relocation** handshake that turns a process-local integer file descriptor into a live 64-bit kernel Map pointer inside your bytecode.
 
 ---
 
-## 9.1 Two Foundational Map Layouts: Array vs. Hash
+## 9.1 Two Foundational Map Layouts: Array and Hash
 
-Linux 6.x supports more than thirty specialized Map types, yet two core Map types appear in almost every eBPF project on earth: **`BPF_MAP_TYPE_ARRAY`** and **`BPF_MAP_TYPE_HASH`**. Figure 9.1 contrasts how the kernel lays them out in RAM.
+Modern Linux offers more than thirty specialized Map types, yet two data structures anchor almost every eBPF system: **`BPF_MAP_TYPE_ARRAY`** and **`BPF_MAP_TYPE_HASH`**. Figure 9.1 contrasts how the kernel lays them out in memory.
 
 ::: {.book-figure}
 ![](../assets/ch09-array-vs-hash.svg)
 
-[Figure 9.1 — Physical layout in kernel RAM: an Array Map preallocates one contiguous zero-filled block of indexed slots, whereas a Hash Map hashes arbitrary keys into buckets chaining individual key/value nodes.]{.figure-caption}
+[Figure 9.1 — Physical layout in kernel RAM: an Array Map preallocates one contiguous zero-filled block of indexed slots, whereas a Hash Map hashes arbitrary keys into buckets chaining individual key/value entries.]{.figure-caption}
 :::
 
-Understanding their physical layout makes every rule of their behavior obvious:
+Understanding their physical layout makes every rule of their behavior follow naturally.
 
-### 1. Array Maps (`BPF_MAP_TYPE_ARRAY` · `kernel/bpf/arraymap.c`)
+### 9.1.1 Array Maps: Fixed-Index Contiguous Slots
 
-* **Keys are fixed 4-byte array indices**: `key_size` must always be `4` (`sizeof(uint32_t)`), representing indices `0` through `max_entries - 1`.
-* **All slots are preallocated when created**: **Preallocated** means `array_map_alloc()` (`kernel/bpf/arraymap.c`) allocates one contiguous zero-filled block for all `max_entries` slots during `BPF_MAP_CREATE`—rounding each slot’s internal stride up to an 8-byte boundary (`elem_size = round_up(value_size, 8)` plus the `struct bpf_array` header, while User Space reads and writes `value_size` usable bytes). Even before you insert anything, every slot `0 .. max_entries - 1` already exists and holds `0`!
-* **Fastest possible lookup (`O(1)` index math)**: Looking up key `2` requires zero hashing—just `base_addr + 2 * elem_size`.
-* **Slots cannot be deleted**: Because an Array Map is one fixed C array in RAM, calling `BPF_MAP_DELETE_ELEM` on slot `2` makes no sense and always fails with **`EINVAL`** (to clear a slot, you simply overwrite its value with `0`).
-
-### 2. Hash Maps (`BPF_MAP_TYPE_HASH` · `kernel/bpf/hashtab.c`)
-
-* **Keys can be any byte size**: `key_size` can be 4 bytes (an IPv4 address or process ID), 16 bytes (an IPv6 address), or even a 24-byte C `struct` combining source IP, destination IP, and TCP port.
-* **Starts logically empty**: Looking up a key that has not been inserted yet returns `-1` with **`errno = ENOENT`** (*No such entry*). *(Internally, unless you pass `BPF_F_NO_PREALLOC`, Linux still pre-allocates a pool of `max_entries` empty `htab_elem` nodes at creation time to avoid runtime memory-allocator calls on hot update paths—as we will revisit in Chapter 11!)*
-* **Organized into hash buckets**: When you insert a key, the kernel runs a fast hash function (`jhash`) over the key bytes to pick a **hash bucket** (a slot in an internal bucket array that chains matching key/value entries together).
-* **Flexible update flags & deletion**: Calling `BPF_MAP_UPDATE_ELEM` accepts three mode flags:
-  * **`BPF_ANY` (`0`)**: Create a new entry or overwrite an existing one.
-  * **`BPF_NOEXIST` (`1`)**: Create *only* if the key does not exist yet (fails with **`EEXIST`** if already present).
-  * **`BPF_EXIST` (`2`)**: Overwrite *only* if the key already exists (fails with **`ENOENT`** if missing).
-  Unlike Array Maps, `BPF_MAP_DELETE_ELEM` removes individual keys cleanly, freeing that slot for new keys up to `max_entries`.
+* **Keys are 4-byte indices**: Every key must be 4 bytes wide (`uint32_t`), naming an index from `0` through `max_entries - 1`.
+* **All slots exist from creation**: When you create an Array Map, the kernel **preallocates** one contiguous zero-filled buffer holding all `max_entries` slots up front. Even before your first write, every index `0 .. max_entries - 1` exists in memory and reads back as `0`.
+* **Direct index arithmetic**: Looking up index `2` requires no hashing—just base address plus `2` times the slot stride.
+* **Individual slots cannot be deleted**: Because an Array Map is one fixed array in RAM, calling delete on index `2` always fails with `EINVAL`. Clearing an entry simply means overwriting its value bytes with zeros.
 
 ::: {.aside}
-**How do you loop over a kernel Hash Map?**  
-Because User Space cannot follow kernel linked-list pointers directly, `sys_bpf()` provides **`BPF_MAP_GET_NEXT_KEY`**. Passing `key = NULL` returns the *first* key in the Hash Map; passing each key back returns the next key until the kernel sets `errno = ENOENT` at the end!
+**Internal slot alignment**  
+Inside the kernel’s array allocator, each element stride is rounded up to an 8-byte boundary (`round_up(value_size, 8)`) so 64-bit loads stay aligned, while user-space lookups and updates still copy `value_size` usable bytes.
+:::
+
+### 9.1.2 Hash Maps: Arbitrary Keys and Dynamic Buckets
+
+* **Keys can have any byte width**: A key can be 4 bytes (an IPv4 address or process ID), 16 bytes (an IPv6 address), or a multi-field C `struct` combining addresses and ports.
+* **Starts logically empty**: Looking up a key that has not been inserted returns `-1` with `errno = ENOENT`.
+* **Chained hash buckets**: On insertion, the kernel hashes the key bytes to pick a **hash bucket**—a slot in an internal bucket array chaining entries whose keys hash to the same index.
+* **Update policies and deletion**: Updating a Hash Map accepts three mode flags:
+  * **`BPF_ANY` (`0`)**: Insert a new entry or overwrite an existing one.
+  * **`BPF_NOEXIST` (`1`)**: Insert *only* when the key is absent (fails with `EEXIST` if already present).
+  * **`BPF_EXIST` (`2`)**: Overwrite *only* when the key is already present (fails with `ENOENT` if absent).
+  Unlike an Array Map, deleting a key removes that entry from its bucket so the slot can hold another key later.
+
+::: {.aside}
+**Walking a Hash Map from user space**  
+User space cannot chase kernel bucket pointers directly, so `sys_bpf()` provides `BPF_MAP_GET_NEXT_KEY`. Passing `key = NULL` fetches the first key in the table; passing each key back fetches the next key until the kernel signals the end with `ENOENT`.
 :::
 
 ---
 
 ## 9.2 Creating and Driving Maps from User Space
 
-Just as we added `raw_bpf_prog_load()` to `code/include/raw_bpf.h` in Chapter 6 and `raw_bpf_prog_test_run()` in Chapter 7, let’s add five clean inline wrappers for `BPF_MAP_CREATE` and User Space element operations to **`code/include/raw_bpf.h`**:
+Just as we grew `raw_bpf.h` in Chapters 6 and 7, we add five thin wrappers for creating Maps and reading, writing, deleting, and iterating entries:
 
-```{.c snippet="code/include/raw_bpf.h" region="raw-bpf-maps" location="code/include/raw_bpf.h" note="Shared raw sys_bpf() helpers for creating, reading, updating, deleting, and iterating Maps"}
+```{.c snippet="code/include/raw_bpf.h" region="raw-bpf-maps" location="code/include/raw_bpf.h · raw_bpf_map_*()" note="Shared wrappers for Map creation, lookup, update, delete, and key iteration"}
 ```
 
-Notice how uniform `raw_bpf_map_lookup_elem()` and `raw_bpf_map_update_elem()` are: because different Maps have different key and value types, `sys_bpf()` simply takes User Space memory pointers (`const void *key`, `void *value`) and copies exactly `map->key_size` and `map->value_size` bytes across the system-call border!
+Notice why the lookup and update wrappers accept untyped pointers (`const void *key`, `void *value`): different Maps choose different key and value sizes at creation time, and the kernel copies `key_size` and `value_size` bytes across the system-call border on each call.
 
-Inside `code/ch09/maps_and_relocs.c`, `demo_array_and_hash_maps()` puts both Map types side by side and tests every behavior we just listed:
+Our companion program exercises both Map layouts side by side—checking pre-zeroed array reads and `EINVAL` on array delete first, then verifying empty hash lookups (`ENOENT`), duplicate-insert rejection (`EEXIST`), key iteration, and key deletion:
 
-```{.c snippet="code/ch09/maps_and_relocs.c" region="demo-array-vs-hash" location="code/ch09/maps_and_relocs.c · demo_array_and_hash_maps()" note="Exercise preallocated Array slots vs. dynamic Hash Map flags, iteration, and deletion"}
+```{.c snippet="code/ch09/maps_and_relocs.c" region="demo-array-map" location="code/ch09/maps_and_relocs.c · demo_array_and_hash_maps()" note="Verify pre-zeroed Array Map slots, value readback, and EINVAL on delete"}
+```
+
+```{.c snippet="code/ch09/maps_and_relocs.c" region="demo-hash-map" location="code/ch09/maps_and_relocs.c · demo_array_and_hash_maps()" note="Verify empty Hash Map ENOENT, BPF_NOEXIST duplicate detection, and BPF_EXIST updates"}
 ```
 
 ---
 
-## 9.3 How Bytecode Names a Map (`BPF_PSEUDO_MAP_FD`)
+## 9.3 How Bytecode Names a Map
 
-Now comes the central systems puzzle of Chapter 9.
+Now comes the central puzzle of this chapter.
 
-Look at what `raw_bpf_map_create()` returned to our User Space C program: an ordinary integer file descriptor, such as **`array_fd = 3`** (pointing to `anon_inode:bpf-map`, just like `anon_inode:bpf-prog` in Chapter 6!).
+Look at what `raw_bpf_map_create()` returned to our C program: a small integer file descriptor such as `3` (backed by `anon_inode:bpf-map`, mirroring `anon_inode:bpf-prog` from Chapter 6).
 
-In Chapter 10, our eBPF bytecode running inside Ring 0 will want to read and update an eBPF Map (`pkt_stats` or a Hash Map like `xdp_stats`). **How can an eBPF instruction inside Ring 0 tell the kernel which Map it wants?**
+In Chapter 10, our eBPF bytecode running inside Ring 0 will want to look up and update entries inside that Map. How does an eBPF instruction running inside Ring 0 tell the kernel *which* Map it wants?
 
-Why can’t our eBPF program just put the plain integer `3` into `R1` (`r1 = 3`) when a packet arrives?
+Why can’t our bytecode simply put the integer `3` into `R1` (`r1 = 3`) when a packet arrives?
 
-Think about what a file descriptor actually is inside Linux:
+Think about what a file descriptor means in Unix:
 
-1. **File descriptors belong to one specific User Space process**: Integer `3` only means `"pkt_stats"` inside *our loader process’s* private file-descriptor table! Ten minutes later, when a network packet arrives in an interrupt handler, our loader process might be asleep on another CPU core—or might even have exited after pinning the program! Whatever random process happens to be interrupted on the current CPU either has no `fd = 3` at all, or its `fd = 3` is an open log file on disk!
-2. **Speed and compile-time safety**: Even if a global ID table existed, looking up an integer ID in a table on every 10-nanosecond packet would waste precious CPU cycles—and the Verifier needs to know *ahead of time* during `BPF_PROG_LOAD` that your Map has `key_size = 4` and `value_size = 8`!
+1. **File descriptors are private to one process**: Integer `3` only refers to our Map inside *our loader process’s* file-descriptor table. Ten minutes later, when a network packet triggers our XDP program, our loader process might be asleep on another CPU—or might already have exited after pinning the program. Whatever process happens to be interrupted on the current core either has no descriptor `3`, or its descriptor `3` points to an unrelated socket or log file.
+2. **Speed and static verification**: Even if a global integer table existed, translating an ID on every 10-nanosecond packet would waste cycles—and the Verifier needs to know *at load time* that this exact Map has `key_size = 4` and `value_size = 8`.
 
-### The two-slot `LD_IMM64` relocation trick
+### Relocating a File Descriptor Inside a Wide Load
 
-Linux solves both problems at once during `BPF_PROG_LOAD` using **relocation**—replacing a temporary placeholder number inside an instruction with a real 64-bit memory address before the program is allowed to run.
+Linux solves both problems during `BPF_PROG_LOAD` through **relocation**—replacing a temporary descriptor inside an instruction with a real 64-bit kernel memory address before the program ever runs.
 
-Remember our 16-byte, two-slot **`LD_IMM64`** instruction (`opcode = 0x18`) from Chapters 4 and 5? For a normal 64-bit integer constant like `BPF_LD_IMM64(BPF_REG_1, 3)`, the 4-bit **`src_reg`** nibble in Byte 1 is unused, so it sits at **`0`**.
+Recall the two-slot, 16-byte `LD_IMM64` instruction (`opcode = 0x18`) from Chapters 4 and 5. For an ordinary 64-bit integer constant such as `BPF_LD_IMM64(BPF_REG_1, 3)`, Byte 1’s upper 4-bit `src_reg` nibble is unused and set to `0`.
 
-When User Space wants `R1` to point to the kernel Map behind `map_fd`, it emits that exact same 16-byte `LD_IMM64` instruction—except it sets **`src_reg = BPF_PSEUDO_MAP_FD` (`1`)** and places `map_fd` in Slot 0’s `imm` field!
+When user space wants `R1` to receive the kernel Map pointer behind `map_fd`, it emits that same 16-byte wide load with `src_reg` set to **`BPF_PSEUDO_MAP_FD` (`1`)** and places `map_fd` in the first slot’s `imm` field:
 
-Because our Chapter 5 `bpf_insn_macros.h` header already defined `BPF_LD_IMM64_RAW(DST, SRC, IMM64)`, adding the kernel’s official **`BPF_LD_MAP_FD(DST, MAP_FD)`** macro to **`code/include/bpf_insn_macros.h`** takes just two lines—and we extend our shared **`code/include/tiny_disasm.h`** disassembler at the same time so `src_reg = 1` formats as `map_fd(...)` instead of a plain 64-bit integer:
-
-```{.c snippet="code/include/bpf_insn_macros.h" region="macro-ld-map-fd" location="code/include/bpf_insn_macros.h · BPF_LD_MAP_FD" note="Set src_reg = BPF_PSEUDO_MAP_FD (1) so BPF_PROG_LOAD rewrites MAP_FD into struct bpf_map *"}
+```{.c snippet="code/include/bpf_insn_macros.h" region="macro-ld-map-fd" location="code/include/bpf_insn_macros.h · BPF_LD_MAP_FD" note="Tag LD_IMM64 with src_reg = BPF_PSEUDO_MAP_FD (1) so load time rewrites MAP_FD"}
 ```
 
-```{.c snippet="code/include/tiny_disasm.h" region="disasm-pseudo-map" location="code/include/tiny_disasm.h · tiny_disasm_pseudo_ldimm64()" note="Teach our shared Chapter 5 disassembler to recognize BPF_PSEUDO_MAP_FD and BPF_PSEUDO_MAP_VALUE"}
+```{.c snippet="code/include/tiny_disasm.h" region="disasm-pseudo-map" location="code/include/tiny_disasm.h · tiny_disasm_pseudo_ldimm64()" note="Extend our shared disassembler to decode pseudo-Map LD_IMM64 instructions"}
 ```
 
 ::: {.aside}
 **Why cast `(uint32_t)(MAP_FD)`?**  
-Inside `resolve_pseudo_ldimm64()`, when `src_reg == BPF_PSEUDO_MAP_FD`, the kernel checks that Slot 1’s upper 32-bit `imm` is `0`. Casting to `uint32_t` before shifting by 32 ensures `insn[1].imm` is always cleanly zero!
+When `src_reg` is `BPF_PSEUDO_MAP_FD`, the kernel checks that the companion slot’s upper 32-bit `imm` is `0`. Casting to `uint32_t` before the `>> 32` shift guarantees `insn[1].imm` stays zero even if a signed `int` variable is passed.
 :::
 
-In `main()` of `code/ch09/maps_and_relocs.c`, we print all 16 bytes of a plain number `3` next to a Map FD `3` (which works without `sudo`):
+Our companion program compares all sixteen raw bytes of a plain constant `3` against a pseudo-Map load of descriptor `3`:
 
-```{.c snippet="code/ch09/maps_and_relocs.c" region="compare-ldimm64-nibble" location="code/ch09/maps_and_relocs.c · main()" note="Compare the 16 raw instruction bytes of a plain constant 3 against Map FD 3"}
+```{.c snippet="code/ch09/maps_and_relocs.c" region="compare-ldimm64-nibble" location="code/ch09/maps_and_relocs.c · main()" note="Compare the 16 raw bytes of plain constant 3 against Map FD 3"}
 ```
 
-Run `make -C code/ch09 run` to see the single nibble difference in Byte 1:
+Run `make -C code/ch09 run` without root privileges to spot the single-nibble difference in Byte 1 (`0x01` versus `0x11`):
 
 ```text
-[1] 16-Byte LD_IMM64 Encoding — Plain Number 3 vs. Map FD 3:
-    BPF_LD_IMM64(R1, 3)          : 18 01 00 00 03 00 00 00 | 00 00 00 00 00 00 00 00  (src_reg=0, dst_reg=1, imm=3)
-    BPF_LD_MAP_FD(R1, 3)         : 18 11 00 00 03 00 00 00 | 00 00 00 00 00 00 00 00  (src_reg=1, dst_reg=1, imm=3)
-    -> Notice Byte 1 flips from 0x01 (src_reg=0) to 0x11 (src_reg=1 = BPF_PSEUDO_MAP_FD)!
+[1] 16-Byte LD_IMM64 — Plain Number 3 vs. Map FD 3:
+    BPF_LD_IMM64(R1, 3) (src=0, dst=1, imm=3):
+      18 01 00 00 03 00 00 00 | 00 00 00 00 00 00 00 00
+    BPF_LD_MAP_FD(R1, 3) (src=1, dst=1, imm=3):
+      18 11 00 00 03 00 00 00 | 00 00 00 00 00 00 00 00
     Disassembled via shared tiny_disasm.h:
    0: (18) r1 = 0x3 ll
    0: (18) r1 = map_fd(3)  [BPF_PSEUDO_MAP_FD]
 ```
 
-### What `resolve_pseudo_ldimm64()` does inside Ring 0
+### Resolving Map Pointers Inside the Kernel
 
-Figure 9.2 traces what happens the instant your loader process calls `sys_bpf(BPF_PROG_LOAD, ...)`—while your loader process and its file-descriptor table are *currently active* on the CPU. Before checking a single branch, the Verifier runs **`resolve_pseudo_ldimm64()`** (`kernel/bpf/verifier.c`):
+Figure 9.2 traces what happens the moment your loader process calls `BPF_PROG_LOAD`—while your loader process and its file-descriptor table are *currently active* on the CPU. Before exploring a single control-flow branch, the Verifier runs its pre-verification pass `resolve_pseudo_ldimm64()`.
 
 ::: {.book-figure}
 ![](../assets/ch09-pseudo-map-fd.svg)
 
-[Figure 9.2 — Load-time relocation inside `resolve_pseudo_ldimm64()`: `src_reg = 1` tells the kernel to look up `fd = 3` in the loader’s file table, pin `struct bpf_map`’s `refcnt`, and overwrite both 32-bit `imm` slots with the real 64-bit kernel pointer.]{.figure-caption}
+[Figure 9.2 — Load-time relocation: `src_reg = 1` instructs the kernel to look up `fd = 3` in the loader’s open file table, increment the Map’s reference count, and overwrite both 32-bit `imm` fields with the 64-bit `struct bpf_map *` address.]{.figure-caption}
 :::
 
-1. **Step 1 (Validate `map_fd` in the loader’s file table)**: Whenever it sees `code == 0x18` with `src_reg == BPF_PSEUDO_MAP_FD` (`1`), it reads `fd = insn[0].imm` and calls `add_used_map()` → `__bpf_map_get()`. Notice that two different errors can fire here: if `fd` is not open in your process at all (like `fd = 999`), the kernel fails with **`EBADF`** (*Bad file descriptor*); if `fd` *is* open, but points to a non-Map file such as `stdout` (`fd = 1`), the kernel fails with **`EINVAL`** (*Invalid argument*)! Both cases print `"fd %d is not pointing to valid bpf_map"`.
-2. **Step 2 (Pin the Map’s `refcnt` to the Program)**: `add_used_map()` stores the kernel `struct bpf_map *` pointer inside `prog->aux->used_maps[]` and **adds `+1` to the Map’s `refcnt`**! Remember Chapter 6’s reference-counting rule: even if User Space closes `map_fd` one microsecond later, the Map cannot be freed while the loaded eBPF program still holds onto it! *(And if the Verifier later rejects the program, `release_maps()` subtracts `1` so nothing leaks.)*
-3. **Step 3 (Patch the 64-bit kernel pointer in place)**: The Verifier takes the real 64-bit kernel RAM address `addr = (unsigned long)map` (such as `0xffff888104a2b000`) and writes its lower 32 bits into `insn[0].imm` and its upper 32 bits into `insn[1].imm`! During instruction walk, `check_ld_imm()` marks `R1` with type **`CONST_PTR_TO_MAP`**, printed in `log_level = 2` as **`R1=map_ptr(map=pkt_stats,ks=4,vs=8)`**. At runtime, the JIT compiler emits a single native 64-bit register load (`movabs rdi, 0xffff888104a2b000`)—**zero file-table lookup cost!**
+Follow the three steps in Figure 9.2:
+
+1. **Look up the descriptor in the loader’s file table**: Seeing `code == 0x18` and `src_reg == 1`, the kernel looks up `fd = insn[0].imm` in the calling process. Notice two distinct failure modes here: if `fd` is not open at all (say `999`), loading fails with `EBADF`; if `fd` *is* open on a non-Map file such as standard output (`fd = 1`), loading fails with `EINVAL`.
+2. **Bind the Map’s reference count to the program**: Once validated, the kernel appends the `struct bpf_map *` pointer to the program’s `used_maps[]` array and adds `+1` to the Map’s `refcnt`. Even if user space closes its own Map descriptor a moment later, the Map stays alive in Ring 0 as long as the loaded program exists (and if verification later fails, the kernel releases that `+1` automatically).
+3. **Patch the 64-bit pointer into the instruction pair**: Finally, the kernel splits the 64-bit kernel address of `struct bpf_map` across `insn[0].imm` (low 32 bits) and `insn[1].imm` (high 32 bits). During path simulation, the Verifier tags `R1` as `map_ptr(map=pkt_stats,ks=4,vs=8)`, and the x86-64 JIT lowers the pair to a single native 64-bit immediate move with zero runtime lookup cost.
 
 ::: {.aside}
-**Sibling subtype: `BPF_PSEUDO_MAP_VALUE` (`src_reg = 2`)**  
-Linux also supports `src_reg = 2` (`BPF_PSEUDO_MAP_VALUE`), where `insn[0].imm` holds `map_fd` and `insn[1].imm` holds a byte offset inside entry `0` of a 1-entry Array Map. `resolve_pseudo_ldimm64()` rewrites it straight to `&value[0] + offset` (`PTR_TO_MAP_VALUE`)—which is how C global variables work in Part III!
+**Direct value pointers (`BPF_PSEUDO_MAP_VALUE`)**  
+Setting `src_reg = 2` (`BPF_PSEUDO_MAP_VALUE`) puts `map_fd` in `insn[0].imm` and a byte offset in `insn[1].imm`, resolving directly to `&value[0] + offset` inside a single-entry Map—the exact mechanism Clang and loaders use for C global variables in Part III.
 :::
 
-### Watching all three guarantees live
+### Watching Relocation and Reference Survival Live
 
-In `demo_map_fd_relocation()` inside `code/ch09/maps_and_relocs.c`, we verify all four relocation behaviors—unopened FD `999` (`EBADF`), valid non-Map FD `stdout = 1` (`EINVAL`), valid `array_fd` at `log_level = 2`, and closing `array_fd` in User Space while proving the Map survives inside Ring 0 through `prog_fd`:
+Our companion program tests both bad-FD errors (`EBADF` on closed `999`, `EINVAL` on `stdout`), loads a four-slot program referencing our live Array Map at `log_level = 2`, and then closes user space’s only Map descriptor to confirm the Map survives through `prog_fd`:
 
-```{.c snippet="code/ch09/maps_and_relocs.c" region="demo-pseudo-map-fd" location="code/ch09/maps_and_relocs.c · demo_map_fd_relocation()" note="Contrast EBADF vs. EINVAL on bad FDs, inspect R1=map_ptr(...) at log_level=2, and prove Map refcnt survival"}
+```{.c snippet="code/ch09/maps_and_relocs.c" region="demo-pseudo-map-fd" location="code/ch09/maps_and_relocs.c · demo_map_fd_relocation()" note="Contrast EBADF on closed FDs against EINVAL on non-Map FDs, then resolve a real Map FD"}
 ```
 
-Run `sudo ./code/ch09/maps_and_relocs` on Linux 6.18 to watch Stages `[2]`, `[3]`, and `[4]` (abbreviating only the `func#0` liveness lines in `[4]`):
+```{.c snippet="code/ch09/maps_and_relocs.c" region="demo-map-refcnt-survival" location="code/ch09/maps_and_relocs.c · demo_map_fd_relocation()" note="Close user space's Map FD and reopen the Map by kernel ID to prove used_maps[] keeps it alive"}
+```
+
+Run `sudo ./code/ch09/maps_and_relocs` on Linux 6.18:
 
 ```text
 [2] Array Map ('pkt_stats', fd=3, max_entries=4):
-    Initial slot [2] before any write : 0
-    Updated slot [2] and read it back : 9001
-    Deleting fixed Array slot [2]     : PASS — rejected (errno=22: Invalid argument)
+    Initial slot [2] before write : 0
+    Updated slot [2] and read back: 9001
+    Deleting fixed Array slot [2] : PASS — EINVAL
 
 [3] Hash Map ('ip_counts', fd=4, max_entries=4):
-    Lookup 0x0a000001 before insert   : PASS — missing (errno=2: No such file or directory)
-    Duplicate BPF_NOEXIST on same key : PASS — rejected (errno=17: File exists)
-    Iterating live Hash Map entries   : [0x0a000002 => 12] [0x0a000001 => 6]
-    Deleted key 0x0a000001            : PASS — lookup returns errno=2 (No such file or directory)
+    Lookup 0x0a000001 before insert: PASS — ENOENT
+    Duplicate BPF_NOEXIST on key   : PASS — EEXIST
+    Iterating live entries     : [0x0a000002 => 12] [0x0a000001 => 6]
+    Deleted key 0x0a000001         : PASS — ENOENT
 
 [4] BPF_PSEUDO_MAP_FD Relocation Handshake:
-    A1. Unopened map_fd=999 -> PASS: rejected with EBADF (errno=9: Bad file descriptor)
-        Verifier says: ... fd 999 is not pointing to valid bpf_map
-    A2. Non-map fd=1 (stdout) -> PASS: rejected with EINVAL (errno=22: Invalid argument)
-        Verifier says: ... fd 1 is not pointing to valid bpf_map
-    B.  Valid map_fd=3 -> PASS: APPROVED (prog_fd=4)! Verifier transcript:
+    A1. Unopened fd=999 -> PASS: EBADF
+    A2. Non-map fd=1    -> PASS: EINVAL
+    B.  Valid map_fd=3  -> PASS: APPROVED (prog_fd=4)
 ...
 0: R1=ctx() R10=fp0
-0: (18) r1 = 0xffff8c35c38f2c00       ; R1=map_ptr(map=pkt_stats,ks=4,vs=8)
-2: (b7) r0 = 0                        ; R0=0
+0: (18) r1 = 0xffff8c35c38f2c00  ; R1=map_ptr(map=pkt_stats,ks=4,vs=8)
+2: (b7) r0 = 0                   ; R0=0
 3: (95) exit
 processed 3 insns (limit 1000000) ...
-    C.  Closed user array_fd -> PASS: Map ID 101 SURVIVED via prog_fd (slot [2] = 9001)!
+    C.  Closed array_fd -> PASS: Map ID 101 survived (slot [2]=9001)
 ```
 
-Look closely at three details in `[4].B`:
+Notice three details in `[4].B`:
 
-* First, look at the slot numbers on the left: **`0:`** jumps straight to **`2:`** (`0:` → `2:` → `3:`), because `BPF_LD_MAP_FD` occupied **both slot `0` and slot `1`**!
-* Second, notice **`processed 3 insns`** on a **4-slot** (`32`-byte) program array: our wide two-slot `LD_IMM64` counts as **2 slots** in `insn_cnt`, yet executes as **1 logical instruction** (`LD_IMM64`, `MOV`, `EXIT` = 3 instructions)!
-* Third, look at the right side of `;` on slot `0`: **`R1=map_ptr(map=pkt_stats,ks=4,vs=8)`**. Our process-local integer `3` is gone; `R1` now holds a verified pointer to `pkt_stats`, carrying its exact schema (`key_size = 4`, `value_size = 8`) ready for helper calls in Chapter 10! *(We have also added `BPF_PSEUDO_MAP_FD` and `BPF_PSEUDO_MAP_VALUE` to our living desk card in [Appendix I](../appendix/a1-isa-quick-reference.qmd).)*
+* Slot numbering jumps straight from `0:` to `2:` because our pseudo-Map load occupies slots `0` and `1`.
+* The summary prints `processed 3 insns` on a 4-slot (`32`-byte) array: the 16-byte wide load occupies two `struct bpf_insn` slots while executing as one logical instruction (`LD_IMM64`, `MOV`, `EXIT`).
+* Right of `;` on slot `0`, our process-local integer `3` has become `R1=map_ptr(map=pkt_stats,ks=4,vs=8)`—carrying the Map’s verified key and value sizes straight into Chapter 10. (Both pseudo-Map subtypes are also cataloged in [Appendix I](../appendix/a1-isa-quick-reference.qmd).)
 
 ::: {.kernel-mirror}
 [Kernel Mirror · `kernel/bpf/syscall.c`, `arraymap.c`, `hashtab.c` & `verifier.c`]{.kernel-mirror-title}
 
-Four kernel files powered our experiments in this chapter:
+Four kernel source files power the mechanisms in this chapter:
 
-* **`map_create()`** (`kernel/bpf/syscall.c`): Dispatches `attr->map_type` through `bpf_map_types[]` to each Map’s `struct bpf_map_ops` table, initializes `atomic64_set(&map->refcnt, 1)`, and wraps the Map in `anon_inode:bpf-map`.
-* **`array_map_alloc()` & `array_map_delete_elem()`** (`kernel/bpf/arraymap.c`): Allocates one zeroed contiguous buffer for all `max_entries` slots at creation time, and unconditionally returns `-EINVAL` on delete.
-* **`htab_map_alloc()` & `htab_map_update_elem()`** (`kernel/bpf/hashtab.c`): Manages hash buckets (`jhash`), enforces `BPF_NOEXIST` / `BPF_EXIST` under per-bucket locks, and supports `htab_map_get_next_key()`.
-* **`resolve_pseudo_ldimm64()` → `add_used_map()` → `check_ld_imm()`** (`kernel/bpf/verifier.c`): Resolves `BPF_PSEUDO_MAP_FD` against the loader’s open files, records the Map in `env->used_maps[]` (incrementing `refcnt`), patches the 64-bit `struct bpf_map *` address into `insn[0].imm` and `insn[1].imm`, and assigns register type `CONST_PTR_TO_MAP`.
+* **`map_create()`** (`kernel/bpf/syscall.c`): Dispatches `attr->map_type` through `bpf_map_types[]` to each Map’s `struct bpf_map_ops`, sets `atomic64_set(&map->refcnt, 1)`, and binds `anon_inode:bpf-map`.
+* **`array_map_alloc()` & `array_map_delete_elem()`** (`kernel/bpf/arraymap.c`): Allocates one zeroed contiguous buffer (`elem_size = round_up(value_size, 8)` plus `struct bpf_array` header) and returns `-EINVAL` on delete.
+* **`htab_map_alloc()` & `htab_map_update_elem()`** (`kernel/bpf/hashtab.c`): Preallocates the default element pool (unless `BPF_F_NO_PREALLOC` is requested, examined in Chapter 11), hashes keys via `jhash`, enforces `BPF_NOEXIST` / `BPF_EXIST` under bucket locks, and implements `htab_map_get_next_key()`.
+* **`resolve_pseudo_ldimm64()` → `add_used_map()` → `check_ld_imm()`** (`kernel/bpf/verifier.c`): Validates the Map FD via `__bpf_map_get()`, records the Map in `used_maps[]` (`+1` on `refcnt`), patches the 64-bit `struct bpf_map *` address across both `imm` fields, and tags the destination register `CONST_PTR_TO_MAP`.
 :::
+
+Right now, `BPF_LD_MAP_FD` places a verified Map handle into `R1`. How does our bytecode actually *use* that handle inside Ring 0 to look up a key and update packet counters—especially on a Hash Map, where a missing key can return `NULL` at runtime? In Chapter 10, we call our first stateful kernel helper from raw bytecode and watch the Verifier refine a nullable return value into a safe memory pointer the instant we check `if r0 == 0`.
 
 ---
 
 ::: {.challenges-box}
 ## Challenges
 
-1. **Test Map capacity errors (`E2BIG` vs. `ENOENT`)**: In `demo_array_and_hash_maps()`, try reading index `4` (`uint32_t out_of_range = 4;`) from our `max_entries = 4` Array Map (`pkt_stats`), and try inserting five distinct IP keys (`0x0a000001` .. `0x0a000005`) into our `max_entries = 4` Hash Map (`ip_counts`). Which exact `errno` does each operation return when you exceed `max_entries`?
-2. **Inspect sanitized `xlated` Map IDs (`bpf_insn_prepare_dump`)**: In `demo_map_fd_relocation()`, right after `good_map_prog` loads, dump its 4 `xlated` slots via `BPF_OBJ_GET_INFO_BY_FD` (`struct bpf_insn xlated[4]; pinfo.xlated_prog_len = sizeof(xlated); pinfo.xlated_prog_insns = (uintptr_t)xlated;`) and print `xlated[0].src_reg`, `xlated[0].imm`, and `xlated[1].imm` alongside `info.id` (`struct bpf_map_info`). Instead of leaking the raw 64-bit `0xffff...` kernel pointer (or your process-local `fd = 3`), confirm that **`xlated[0].src_reg == 1` (`BPF_PSEUDO_MAP_FD`), `xlated[0].imm == info.id` (the global Map ID!), and `xlated[1].imm == 0`**—and read `bpf_insn_prepare_dump()` (`kernel/bpf/syscall.c`) to see how the kernel reconstructs Map IDs on export!
-3. **Try `BPF_PSEUDO_MAP_VALUE` (`src_reg = 2`)**: Create a 1-entry Array Map (`max_entries = 1`, `value_size = 16`), build a 2-slot load using `BPF_LD_IMM64_RAW(BPF_REG_1, BPF_PSEUDO_MAP_VALUE, map_fd)` (with `insn[1].imm = 8` for byte offset `+8`), and load it at `log_level = 2`. Confirm that the Verifier prints `R1=map_value(map=...,ks=4,vs=16,off=8)`—a direct memory pointer right into the Map’s value bytes with zero helper call!
+1. **Test Map capacity errors (`E2BIG` vs. `ENOENT`)**: In `demo_array_and_hash_maps()`, try reading index `4` from our 4-entry Array Map (`pkt_stats`), and try inserting five distinct IPv4 keys (`0x0a000001` through `0x0a000005`) into our 4-entry Hash Map (`ip_counts`). Which `errno` does each operation return when you exceed `max_entries`?
+2. **Inspect sanitized `xlated` Map IDs**: In `demo_map_fd_relocation()`, right after `good_map_prog` loads, export its four translated slots via `BPF_OBJ_GET_INFO_BY_FD` (`struct bpf_insn xlated[4]`) and print `xlated[0].src_reg`, `xlated[0].imm`, and `xlated[1].imm` alongside `info.id`. Instead of leaking the raw `0xffff...` kernel address (or your process-local `fd = 3`), confirm that `xlated[0].src_reg == 1`, `xlated[0].imm == info.id` (the global Map ID), and `xlated[1].imm == 0`—matching `bpf_insn_prepare_dump()` in `kernel/bpf/syscall.c`.
+3. **Try `BPF_PSEUDO_MAP_VALUE` (`src_reg = 2`)**: Create a 1-entry Array Map (`value_size = 16`), emit a two-slot load with `src_reg = BPF_PSEUDO_MAP_VALUE`, `insn[0].imm = map_fd`, and `insn[1].imm = 8` (byte offset `+8`), and load it at `log_level = 2`. Confirm that the Verifier prints `R1=map_value(...,ks=4,vs=16,off=8)`—a direct value pointer with zero helper call.
 :::
 
 ::: {.design-note}
@@ -215,32 +227,29 @@ Four kernel files powered our experiments in this chapter:
 
 ## Why Did eBPF Separate Code from Data?
 
-Stop and think about how ordinary User Space C programs handle persistent memory compared to eBPF.
+Compare how ordinary user-space C programs manage persistent state against eBPF.
 
-When you compile and run a normal C program on Linux, **code and data live inside the same process**: global arrays sit in `.data` or `.bss` memory pages right next to `.text` machine code, and dynamic tables live on that process’s `malloc()` heap. When the process exits—or when you replace it with a newly compiled version—all of its in-memory tables disappear with it.
+In a standard user-space process, code and data share one lifetime: global arrays sit in `.data` or `.bss` pages beside `.text` machine instructions, and dynamic tables live on that process’s heap. When the process exits—or when you restart it to deploy a bug fix—all of its in-memory tables vanish with it.
 
-Why didn’t eBPF just give every loaded `struct bpf_prog` its own private `.data` memory block and a `malloc()` function? Why did eBPF’s designers invent **Maps** as completely separate, file-descriptor-backed kernel objects?
+Why didn’t eBPF simply give each loaded `struct bpf_prog` its own private data segment and a `malloc()` call? Why did eBPF’s authors design Maps as separate, reference-counted kernel objects?
 
 ### Three systems advantages of decoupling Maps from Programs
 
-Separating stateful Maps from stateless Programs turned out to be one of eBPF’s smartest architectural choices:
+Separating stateful Maps from stateless Programs buys three practical properties:
 
-1. **Zero-downtime hot upgrades**: Suppose an eBPF load balancer tracks 500,000 active TCP connections inside a Hash Map, and you want to deploy a new version of your packet-routing bytecode. Because the Hash Map is an independent kernel object (pinned in `/sys/fs/bpf` or held open by your control daemon), you can load the new eBPF program, point its `BPF_LD_MAP_FD` at the *existing* Map, swap the active XDP hook in one atomic step, and unload the old program—**without dropping a single live connection!**
-2. **Many-to-many sharing across hooks and User Space**: One single Map can be wired simultaneously into *multiple* different eBPF programs—for example, a `tracepoint` program recording when a process starts, an `XDP` program checking network packets from that process, and a User Space Python or Go agent reading summaries through `sys_bpf()`.
-3. **Bounded memory and static size proofs**: Inside Ring 0—especially inside network interrupts—running out of memory or following an unverified pointer can freeze the machine. Requiring `max_entries`, `key_size`, and `value_size` up front at `BPF_MAP_CREATE` bounds worst-case memory use ahead of time, while attaching `ks=4, vs=8` directly to `CONST_PTR_TO_MAP` lets the Verifier check every single byte offset statically before the program runs!
+1. **Zero-downtime program upgrades**: Suppose an eBPF load balancer tracks 500,000 active TCP sessions in a pinned Hash Map, and you need to deploy updated routing logic. Because the Map lives independently of any one program, you can load the new bytecode, point its `BPF_LD_MAP_FD` slot at the *existing* Map, swap the active hook atomically, and unload the old bytecode without dropping a single live connection.
+2. **Many-to-many sharing across hooks and user space**: A single Map can connect multiple programs and user-space readers at once—for example, a syscall tracepoint recording process launches, an XDP filter reading that table on incoming packets, and a user-space daemon exporting periodic summaries.
+3. **Up-front memory bounds and static offset proofs**: Inside interrupt-driven kernel paths, exhausting memory or chasing an unverified pointer can lock up the host. Declaring `max_entries`, `key_size`, and `value_size` at Map creation bounds memory consumption ahead of time, while attaching `ks` and `vs` to `CONST_PTR_TO_MAP` lets the Verifier check every byte access before execution.
 
 ::: {.inline-aside}
-**Aside · Classic 1993 cBPF had zero persistent memory!**: In McCanne and Jacobson’s original 1993 BSD Packet Filter (`cBPF`), a packet filter had a tiny 16-word scratch memory (`M[0..15]`) that reset on *every single packet*. Adding persistent Maps in 2014 is the single biggest reason eBPF grew from a packet filter into a general kernel extension platform.
+**Aside · Classic 1993 cBPF had no persistent state**  
+McCanne and Jacobson’s 1993 BSD Packet Filter (`cBPF`) gave each filter only a 16-word scratch array (`M[0..15]`) wiped clean on every packet. Adding persistent Maps in 2014 is the primary reason eBPF evolved from a packet filter into a general kernel extension runtime.
 :::
 
-### When fixed key/value tables are not enough: Research frontiers
+### Beyond fixed key/value tables: Research frontiers
 
-As eBPF expanded from packet counters into storage engines, CPU schedulers, and security monitors, systems researchers hit the limits of fixed `key -> value` Map schemas:
+As eBPF expanded from packet counters into storage engines and custom schedulers, systems researchers ran up against the limits of flat `key -> value` lookups:
 
-* **Pointer-less data structures in storage bypass (*XRP*, OSDI ’22)**: **XRP** (*eBPF-based Kernel Storage Functions*) runs custom B+ tree index lookups inside the Linux NVMe driver using eBPF, bypassing the filesystem stack to cut tail latency in half. Because classic eBPF Maps could not store direct pointers linking tree nodes together, early eBPF systems had to simulate trees using integer indices into Array Maps (`array[child_idx]`) and repeated helper calls.
-* **Typed kernel pointers (`kptr`) and shared 4 GB `bpf_arena` (Linux 6.x)**: Those exact research pain points pushed mainline Linux beyond classic Maps! First came BTF-typed pointers stored inside Map values (`kptr`, allocated via `bpf_mem_alloc`, covered in Volume II). Then Linux 6.9 (2024) introduced **`BPF_MAP_TYPE_ARENA`** (`bpf_arena`, covered in Volume IV)—a 4 GB sparse shared virtual memory region mapped at the *same* pointers in both User Space and eBPF bytecode, letting eBPF finally build real pointer-based linked lists, trees, and queues!
-
----
-
-Right now, `BPF_LD_MAP_FD(BPF_REG_1, map_fd)` puts a verified `R1=map_ptr(...)` handle straight into `R1`. How does our eBPF bytecode actually *use* that Map pointer inside Ring 0 to look up a key and update live packet counters—especially on a **Hash Map**, where a missing key can return `NULL` at runtime? In **Chapter 10 (*Calling Helpers & Null-Check Refinement*)**, we will call our first stateful kernel helper (`bpf_map_lookup_elem#1`) from hand-crafted bytecode and watch the Verifier refine `map_value_or_null` into a safe `map_value` pointer the instant we check `if r0 == 0`!
+* **Index traversal in storage bypass (*XRP*, OSDI ’22)**: **XRP** executes B+ tree index lookups inside the Linux NVMe driver via eBPF, bypassing the filesystem layer to cut tail latency. Because classic Maps could not embed direct pointers between tree nodes, early designs had to emulate pointers using integer indices into Array Maps and repeated helper calls.
+* **Typed kernel pointers (`kptr`) and shared `bpf_arena` memory**: Those exact bottlenecks drove mainline Linux beyond classic Maps—first with BTF-typed pointers stored inside Map values (`kptr`, examined in Volume II), and in Linux 6.9+ with `BPF_MAP_TYPE_ARENA` (`bpf_arena`, examined in Volume IV), a 4 GB sparse shared address space mapped at identical virtual addresses in user space and eBPF bytecode so programs can build genuine pointer-linked trees, lists, and queues.
 :::

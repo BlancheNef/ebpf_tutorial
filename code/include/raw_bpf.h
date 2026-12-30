@@ -21,11 +21,12 @@
 #include <unistd.h>
 
 //> snippet: raw-bpf-load
-static inline int raw_sys_bpf(enum bpf_cmd cmd, void *attr, unsigned int size) {
+static inline int raw_sys_bpf(enum bpf_cmd cmd, void *attr,
+                              unsigned int size) {
     return (int)syscall(__NR_bpf, cmd, attr, size);
 }
 
-/* Load a raw struct bpf_insn[] array and optionally capture the Verifier log. */
+/* Load a struct bpf_insn[] array and optionally capture logs. */
 static inline int raw_bpf_prog_load(enum bpf_prog_type prog_type,
                                     const struct bpf_insn *insns,
                                     uint32_t insn_cnt,
@@ -42,7 +43,8 @@ static inline int raw_bpf_prog_load(enum bpf_prog_type prog_type,
     attr.license   = (uint64_t)(uintptr_t)"GPL";
 
     if (prog_name) {
-        strncpy(attr.prog_name, prog_name, sizeof(attr.prog_name) - 1);
+        strncpy(attr.prog_name, prog_name,
+                sizeof(attr.prog_name) - 1);
     }
     if (log_buf && log_size > 0) {
         log_buf[0]     = '\0';
@@ -56,10 +58,12 @@ static inline int raw_bpf_prog_load(enum bpf_prog_type prog_type,
 //< snippet: raw-bpf-load
 
 //> snippet: raw-bpf-test-run
-/* Run a loaded eBPF program `repeat` times inside Ring 0 on a synthetic packet. */
+/* Run a loaded program `repeat` times in Ring 0 on a test buffer. */
 static inline int raw_bpf_prog_test_run(int prog_fd,
-                                        const void *pkt_in, uint32_t pkt_in_len,
-                                        void *pkt_out, uint32_t *pkt_out_len,
+                                        const void *pkt_in,
+                                        uint32_t pkt_in_len,
+                                        void *pkt_out,
+                                        uint32_t *pkt_out_len,
                                         uint32_t repeat,
                                         uint32_t *out_retval,
                                         uint32_t *out_duration_ns) {
@@ -85,7 +89,7 @@ static inline int raw_bpf_prog_test_run(int prog_fd,
 //< snippet: raw-bpf-test-run
 
 //> snippet: raw-bpf-maps
-/* Create a kernel eBPF Map (with optional map_flags such as BPF_F_NO_PREALLOC). */
+/* Create a kernel eBPF Map (with optional map_flags). */
 static inline int raw_bpf_map_create_flags(enum bpf_map_type map_type,
                                            uint32_t key_size,
                                            uint32_t value_size,
@@ -107,7 +111,7 @@ static inline int raw_bpf_map_create_flags(enum bpf_map_type map_type,
     return raw_sys_bpf(BPF_MAP_CREATE, &attr, sizeof(attr));
 }
 
-/* Create a kernel eBPF Map with default flags (0) and return its FD. */
+/* Create a kernel eBPF Map with default flags (0). */
 static inline int raw_bpf_map_create(enum bpf_map_type map_type,
                                      uint32_t key_size,
                                      uint32_t value_size,
@@ -117,7 +121,9 @@ static inline int raw_bpf_map_create(enum bpf_map_type map_type,
                                     max_entries, 0, map_name);
 }
 
-static inline int raw_bpf_map_lookup_elem(int map_fd, const void *key, void *value) {
+static inline int raw_bpf_map_lookup_elem(int map_fd,
+                                          const void *key,
+                                          void *value) {
     union bpf_attr attr;
     memset(&attr, 0, sizeof(attr));
     attr.map_fd = (uint32_t)map_fd;
@@ -126,8 +132,10 @@ static inline int raw_bpf_map_lookup_elem(int map_fd, const void *key, void *val
     return raw_sys_bpf(BPF_MAP_LOOKUP_ELEM, &attr, sizeof(attr));
 }
 
-static inline int raw_bpf_map_update_elem(int map_fd, const void *key,
-                                          const void *value, uint64_t flags) {
+static inline int raw_bpf_map_update_elem(int map_fd,
+                                          const void *key,
+                                          const void *value,
+                                          uint64_t flags) {
     union bpf_attr attr;
     memset(&attr, 0, sizeof(attr));
     attr.map_fd = (uint32_t)map_fd;
@@ -137,7 +145,8 @@ static inline int raw_bpf_map_update_elem(int map_fd, const void *key,
     return raw_sys_bpf(BPF_MAP_UPDATE_ELEM, &attr, sizeof(attr));
 }
 
-static inline int raw_bpf_map_delete_elem(int map_fd, const void *key) {
+static inline int raw_bpf_map_delete_elem(int map_fd,
+                                          const void *key) {
     union bpf_attr attr;
     memset(&attr, 0, sizeof(attr));
     attr.map_fd = (uint32_t)map_fd;
@@ -145,8 +154,9 @@ static inline int raw_bpf_map_delete_elem(int map_fd, const void *key) {
     return raw_sys_bpf(BPF_MAP_DELETE_ELEM, &attr, sizeof(attr));
 }
 
-/* Pass `key = NULL` to fetch the first key; returns -1 (errno=ENOENT) at end. */
-static inline int raw_bpf_map_get_next_key(int map_fd, const void *key,
+/* Pass key = NULL for the first key; returns -1 (ENOENT) at end. */
+static inline int raw_bpf_map_get_next_key(int map_fd,
+                                           const void *key,
                                            void *next_key) {
     union bpf_attr attr;
     memset(&attr, 0, sizeof(attr));

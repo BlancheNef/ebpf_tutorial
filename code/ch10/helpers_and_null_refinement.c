@@ -33,30 +33,30 @@ static void build_no_null_check_prog(struct bpf_insn out[9], int map_fd) {
 static void build_xdp_stats_prog(struct bpf_insn out[23], int map_fd) {
     //> snippet: xdp-map-counter-prog
     const struct bpf_insn prog[23] = {
-        /* 1. Bounds-check packet length >= 15 bytes (14B Eth + pkt[14]). */
+        /* 1. Bounds-check packet length >= 15B (14B Eth + pkt[14]). */
         /*  0 */ BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_1,
                              offsetof(struct xdp_md, data)),
         /*  1 */ BPF_LDX_MEM(BPF_W, BPF_REG_3, BPF_REG_1,
                              offsetof(struct xdp_md, data_end)),
         /*  2 */ BPF_MOV64_REG(BPF_REG_4, BPF_REG_2),
         /*  3 */ BPF_ALU64_IMM(BPF_ADD, BPF_REG_4, 15),
-        /*  4 */ BPF_JMP_REG(BPF_JGT, BPF_REG_4, BPF_REG_3, 16), /* -> 21 (DROP) */
+        /*  4 */ BPF_JMP_REG(BPF_JGT, BPF_REG_4, BPF_REG_3, 16),
 
-        /* 2. Save tag byte pkt[14] in callee-saved R6 BEFORE call wipes R1..R5! */
+        /* 2. Save tag byte pkt[14] in R6 before call wipes R1..R5. */
         /*  5 */ BPF_LDX_MEM(BPF_B, BPF_REG_6, BPF_REG_2, 14),
 
-        /* 3. Prepare helper args: R2 = &key (fp - 4), R1 = map_ptr. */
+        /* 3. Prepare args: R2 = &key (fp - 4), R1 = map_ptr. */
         /*  6 */ BPF_ST_MEM(BPF_W, BPF_REG_10, -4, 0),
         /*  7 */ BPF_MOV64_REG(BPF_REG_2, BPF_REG_10),
         /*  8 */ BPF_ALU64_IMM(BPF_ADD, BPF_REG_2, -4),
         /*9,10*/ BPF_LD_MAP_FD(BPF_REG_1, map_fd),
         /* 11 */ BPF_EMIT_CALL(BPF_FUNC_map_lookup_elem),
 
-        /* 4. Null-check R0: on NULL jumps to 22 (R0 == 0 == XDP_ABORTED);
-         *    on fallthrough refines `map_value_or_null` -> `map_value`! */
-        /* 12 */ BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 9),          /* -> 22 (EXIT) */
+        /* 4. Null-check R0: NULL -> slot 22 (R0=0=XDP_ABORTED);
+         *    fallthrough refines map_value_or_null -> map_value. */
+        /* 12 */ BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 9),
 
-        /* 5. Safely update stats->packets (+0) and stats->tag_sum (+8). */
+        /* 5. Update stats->packets (+0) and stats->tag_sum (+8). */
         /* 13 */ BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_0, 0),
         /* 14 */ BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, 1),
         /* 15 */ BPF_STX_MEM(BPF_DW, BPF_REG_0, BPF_REG_1, 0),
@@ -64,7 +64,7 @@ static void build_xdp_stats_prog(struct bpf_insn out[23], int map_fd) {
         /* 17 */ BPF_ALU64_REG(BPF_ADD, BPF_REG_1, BPF_REG_6),
         /* 18 */ BPF_STX_MEM(BPF_DW, BPF_REG_0, BPF_REG_1, 8),
         /* 19 */ BPF_MOV64_IMM(BPF_REG_0, XDP_PASS),
-        /* 20 */ BPF_JMP_A(1),                                   /* -> 22 (EXIT) */
+        /* 20 */ BPF_JMP_A(1),
         /* 21 */ BPF_MOV64_IMM(BPF_REG_0, XDP_DROP),
         /* 22 */ BPF_EXIT_INSN(),
     };
@@ -100,7 +100,7 @@ int main(void) {
     int array_fd = -1, prog_fd = -1;
 
     //> snippet: helper-pitfalls
-    /* Pitfall A: Save 99 in caller-saved R4 across `call` -> `R4 !read_ok`! */
+    /* Pitfall A: Save 99 in caller-saved R4 across `call` -> !read_ok */
     const struct bpf_insn clobber_prog[] = {
         /* 0 */ BPF_MOV64_IMM(BPF_REG_4, 99),
         /* 1 */ BPF_EMIT_CALL(BPF_FUNC_ktime_get_ns),
@@ -108,7 +108,7 @@ int main(void) {
         /* 3 */ BPF_EXIT_INSN(),
     };
 
-    /* Pitfall B: Read `*(u64 *)(r0 + 0)` right after lookup without `if r0 == 0`! */
+    /* Pitfall B: Read *(u64 *)(r0 + 0) without checking if r0 == 0 */
     struct bpf_insn no_null_check_prog[9];
     build_no_null_check_prog(no_null_check_prog, map_fd);
     //< snippet: helper-pitfalls
@@ -134,18 +134,21 @@ int main(void) {
     printf("    PASS — REJECTED as expected (%s):\n%s", strerror(errno), log_buf);
 
     //> snippet: array-null-elision
-    /* Run the same 9 instructions against a 1-entry Array Map with constant key 0. */
+    /* Run the same 9 slots on a 1-entry Array Map with constant key 0. */
     array_fd = raw_bpf_map_create(BPF_MAP_TYPE_ARRAY,
-                                  sizeof(uint32_t), sizeof(struct xdp_stats),
+                                  sizeof(uint32_t),
+                                  sizeof(struct xdp_stats),
                                   1, "xdp_arr");
     if (array_fd < 0) {
-        fprintf(stderr, "    [FAIL] BPF_MAP_CREATE(ARRAY) failed: %s\n", strerror(errno));
+        fprintf(stderr, "    [FAIL] create(ARRAY): %s\n",
+                strerror(errno));
         goto cleanup;
     }
     struct bpf_insn elided_prog[9];
     build_no_null_check_prog(elided_prog, array_fd);
     int fd_c = raw_bpf_prog_load(BPF_PROG_TYPE_XDP, elided_prog, 9,
-                                 "ch10_elided", 2, log_buf, sizeof(log_buf));
+                                 "ch10_elided", 2,
+                                 log_buf, sizeof(log_buf));
     //< snippet: array-null-elision
     printf("\n[3b] Same Lookup Without NULL Check on 1-Entry Array Map (Constant Key 0):\n");
     if (fd_c >= 0) {
@@ -163,7 +166,6 @@ int main(void) {
     close(array_fd);
     array_fd = -1;
 
-    //> snippet: run-live-map-telemetry
     struct bpf_insn live_prog[23];
     build_xdp_stats_prog(live_prog, map_fd);
 
@@ -177,22 +179,23 @@ int main(void) {
     printf("\n[4] Approved! Verifier Transcript Showing Null-Check Refinement:\n%s",
            log_buf);
 
-    /* Step A: Before seeding key 0, test missing-key branch (`R0 == 0 == XDP_ABORTED`). */
+    //> snippet: run-live-map-telemetry
+    /* Step A: Before seeding key 0, test missing-key XDP_ABORTED. */
     uint8_t unseeded_pkt[18] = { [14] = 99 };
     uint32_t missing_key_verdict = 999;
-    if (raw_bpf_prog_test_run(prog_fd, unseeded_pkt, sizeof(unseeded_pkt),
-                              NULL, NULL, 1, &missing_key_verdict, NULL) < 0 ||
+    if (raw_bpf_prog_test_run(prog_fd, unseeded_pkt,
+                              sizeof(unseeded_pkt), NULL, NULL, 1,
+                              &missing_key_verdict, NULL) < 0 ||
         missing_key_verdict != XDP_ABORTED) {
-        fprintf(stderr, "    [FAIL] expected XDP_ABORTED (0) when key 0 is missing, got %u\n",
-                missing_key_verdict);
+        fprintf(stderr, "    [FAIL] expected XDP_ABORTED (0)\n");
         goto cleanup;
     }
 
-    /* Step B: Seed key 0 with zeroed counters, then send 3 valid + 1 short packet. */
+    /* Step B: Seed key 0, then send 3 valid + 1 short 14B packet. */
     uint32_t key = 0;
     struct xdp_stats seed_val = {0, 0};
-    if (raw_bpf_map_update_elem(map_fd, &key, &seed_val, BPF_ANY) < 0) {
-        fprintf(stderr, "    [FAIL] seeding key 0 failed: %s\n", strerror(errno));
+    if (raw_bpf_map_update_elem(map_fd, &key,
+                                &seed_val, BPF_ANY) < 0) {
         goto cleanup;
     }
 
@@ -202,38 +205,38 @@ int main(void) {
         pkt[14] = tags[i];
         uint32_t verdict = 0;
         if (raw_bpf_prog_test_run(prog_fd, pkt, sizeof(pkt),
-                                  NULL, NULL, 1, &verdict, NULL) < 0 ||
+                                  NULL, NULL, 1,
+                                  &verdict, NULL) < 0 ||
             verdict != XDP_PASS) {
-            fprintf(stderr, "    [FAIL] valid packet %d returned verdict=%u\n", i, verdict);
             goto cleanup;
         }
     }
     uint8_t short_pkt[14] = {0};
     uint32_t drop_verdict = 0;
     if (raw_bpf_prog_test_run(prog_fd, short_pkt, sizeof(short_pkt),
-                              NULL, NULL, 1, &drop_verdict, NULL) < 0 ||
+                              NULL, NULL, 1,
+                              &drop_verdict, NULL) < 0 ||
         drop_verdict != XDP_DROP) {
-        fprintf(stderr, "    [FAIL] short 14B packet returned verdict=%u\n", drop_verdict);
         goto cleanup;
     }
 
     struct xdp_stats total = {0, 0};
     if (raw_bpf_map_lookup_elem(map_fd, &key, &total) < 0 ||
         total.packets != 3 || total.tag_sum != 42) {
-        fprintf(stderr, "    [FAIL] unexpected Map totals: packets=%llu tag_sum=%llu\n",
-                (unsigned long long)total.packets, (unsigned long long)total.tag_sum);
+        fprintf(stderr, "    [FAIL] unexpected Map totals\n");
         goto cleanup;
     }
-
-    printf("\n[5] Ring 0 -> Map -> User Space Telemetry Readout (PASS):\n");
-    printf("    Missing-key 18B verdict  : %u (XDP_ABORTED = 0 before key 0 seeded)\n",
-           missing_key_verdict);
-    printf("    Short 14B packet verdict : %u (XDP_DROP = 1)\n", drop_verdict);
-    printf("    Recorded valid packets   : %llu  (expected 3)\n",
-           (unsigned long long)total.packets);
-    printf("    Recorded tag_sum         : %llu (expected 10 + 20 + 12 = 42!)\n",
-           (unsigned long long)total.tag_sum);
     //< snippet: run-live-map-telemetry
+
+    printf("\n[5] Ring 0 -> Map -> User Space Readout (PASS):\n");
+    printf("    Missing-key 18B verdict  : %u (XDP_ABORTED = 0)\n",
+           missing_key_verdict);
+    printf("    Short 14B packet verdict : %u (XDP_DROP = 1)\n",
+           drop_verdict);
+    printf("    Recorded valid packets   : %llu (expected 3)\n",
+           (unsigned long long)total.packets);
+    printf("    Recorded tag_sum         : %llu (10 + 20 + 12 = 42)\n",
+           (unsigned long long)total.tag_sum);
 
     exit_code = 0;
 

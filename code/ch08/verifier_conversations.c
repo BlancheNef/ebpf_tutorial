@@ -28,56 +28,56 @@ int main(void) {
            trace_level);
 
     //> snippet: five-verifier-cases
-    /* Case 1: Read R2 before ever writing to it (`R2 !read_ok`). */
+    /* Case 1: Read R2 before writing to it (`R2 !read_ok`). */
     const struct bpf_insn case1_uninit_reg[] = {
         BPF_MOV64_REG(BPF_REG_0, BPF_REG_2),
         BPF_EXIT_INSN(),
     };
 
-    /* Case 2: Put plain number 42 in R2 and try to read memory at address 42! */
+    /* Case 2: Put plain number 42 in R2 and dereference it. */
     const struct bpf_insn case2_scalar_deref[] = {
         BPF_MOV64_IMM(BPF_REG_2, 42),
         BPF_LDX_MEM(BPF_DW, BPF_REG_0, BPF_REG_2, 0),
         BPF_EXIT_INSN(),
     };
 
-    /* Case 3: Write 8 bytes at fp-520 (past the 512-byte stack limit!). */
+    /* Case 3: Write 8 bytes at fp-520 (past the 512B stack). */
     const struct bpf_insn case3_stack_oob[] = {
         BPF_ST_MEM(BPF_DW, BPF_REG_10, -520, 1),
         BPF_MOV64_IMM(BPF_REG_0, 0),
         BPF_EXIT_INSN(),
     };
 
-    /* Case 4: Buggy loop — forgot `r1 -= 1`, so R1 stays 3 forever! */
+    /* Case 4: Buggy loop — forgot `r1 -= 1`, R1 stays 3. */
     const struct bpf_insn case4_inf_loop[] = {
-        /* 0 */ BPF_MOV64_IMM(BPF_REG_1, 3),            /* counter = 3              */
-        /* 1 */ BPF_MOV64_IMM(BPF_REG_0, 0),            /* sum = 0                  */
-        /* 2 */ BPF_JMP_IMM(BPF_JNE, BPF_REG_1, 0, -1), /* BUG: R1 stays 3 forever! */
+        /* 0 */ BPF_MOV64_IMM(BPF_REG_1, 3),
+        /* 1 */ BPF_MOV64_IMM(BPF_REG_0, 0),
+        /* 2 */ BPF_JMP_IMM(BPF_JNE, BPF_REG_1, 0, -1),
         /* 3 */ BPF_EXIT_INSN(),
     };
 
-    /* Case 5: Bounded 3-step loop + 4-byte stack slot (`fp-8=mmmm????`, R2=range). */
+    /* Case 5: Bounded loop + 4-byte stack slot (`fp-8=mmmm????`). */
     const struct bpf_insn case5_bounded_loop[] = {
-        /* 0 */ BPF_MOV64_IMM(BPF_REG_1, 3),                   /* counter = 3           */
-        /* 1 */ BPF_MOV64_IMM(BPF_REG_0, 0),                   /* sum = 0               */
-        /* 2 */ BPF_ST_MEM(BPF_W, BPF_REG_10, -4, 10),         /* *(u32 *)(fp - 4) = 10 */
-        /* 3 */ BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10, -4), /* r2 = 32b range        */
-        /* 4 */ BPF_ALU64_REG(BPF_ADD, BPF_REG_0, BPF_REG_2),  /* sum += r2             */
-        /* 5 */ BPF_ALU64_IMM(BPF_SUB, BPF_REG_1, 1),          /* counter -= 1          */
-        /* 6 */ BPF_JMP_IMM(BPF_JNE, BPF_REG_1, 0, -4),        /* if r1 != 0 -> slot 3  */
-        /* 7 */ BPF_EXIT_INSN(),                               /* runtime R0 = 30!      */
+        /* 0 */ BPF_MOV64_IMM(BPF_REG_1, 3),
+        /* 1 */ BPF_MOV64_IMM(BPF_REG_0, 0),
+        /* 2 */ BPF_ST_MEM(BPF_W, BPF_REG_10, -4, 10),
+        /* 3 */ BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10, -4),
+        /* 4 */ BPF_ALU64_REG(BPF_ADD, BPF_REG_0, BPF_REG_2),
+        /* 5 */ BPF_ALU64_IMM(BPF_SUB, BPF_REG_1, 1),
+        /* 6 */ BPF_JMP_IMM(BPF_JNE, BPF_REG_1, 0, -4),
+        /* 7 */ BPF_EXIT_INSN(),
     };
 
-    /* Case 6: Same loop with 8-byte aligned spill (`fp-8=10`, static R2=10 & R0=30!). */
+    /* Case 6: Same loop with 8-byte spill (`fp-8=10`, R0=30). */
     const struct bpf_insn case6_aligned_spill[] = {
-        /* 0 */ BPF_MOV64_IMM(BPF_REG_1, 3),                    /* counter = 3           */
-        /* 1 */ BPF_MOV64_IMM(BPF_REG_0, 0),                    /* sum = 0               */
-        /* 2 */ BPF_ST_MEM(BPF_DW, BPF_REG_10, -8, 10),         /* *(u64 *)(fp - 8) = 10 */
-        /* 3 */ BPF_LDX_MEM(BPF_DW, BPF_REG_2, BPF_REG_10, -8), /* r2 = exact 10!        */
-        /* 4 */ BPF_ALU64_REG(BPF_ADD, BPF_REG_0, BPF_REG_2),   /* sum += 10             */
-        /* 5 */ BPF_ALU64_IMM(BPF_SUB, BPF_REG_1, 1),           /* counter -= 1          */
-        /* 6 */ BPF_JMP_IMM(BPF_JNE, BPF_REG_1, 0, -4),         /* if r1 != 0 -> slot 3  */
-        /* 7 */ BPF_EXIT_INSN(),                                /* static & runtime 30!  */
+        /* 0 */ BPF_MOV64_IMM(BPF_REG_1, 3),
+        /* 1 */ BPF_MOV64_IMM(BPF_REG_0, 0),
+        /* 2 */ BPF_ST_MEM(BPF_DW, BPF_REG_10, -8, 10),
+        /* 3 */ BPF_LDX_MEM(BPF_DW, BPF_REG_2, BPF_REG_10, -8),
+        /* 4 */ BPF_ALU64_REG(BPF_ADD, BPF_REG_0, BPF_REG_2),
+        /* 5 */ BPF_ALU64_IMM(BPF_SUB, BPF_REG_1, 1),
+        /* 6 */ BPF_JMP_IMM(BPF_JNE, BPF_REG_1, 0, -4),
+        /* 7 */ BPF_EXIT_INSN(),
     };
     //< snippet: five-verifier-cases
 

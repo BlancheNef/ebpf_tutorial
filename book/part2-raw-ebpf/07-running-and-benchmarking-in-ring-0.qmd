@@ -11,149 +11,146 @@ subtitle: "Part II · Speaking Raw eBPF"
 
 Suppose you are writing a custom eBPF packet filter or load balancer. You assemble fourteen instructions, load them through `sys_bpf()`, and the Verifier approves them.
 
-Now comes a practical question: **how do you test whether your bytecode actually computes the right answer—and how fast it runs—without attaching a half-finished program to a live network card?** If you had to plug every experiment into a real network interface, one small logic mistake (`XDP_DROP` instead of `XDP_PASS`) could cut off your own remote SSH terminal!
+Now comes an immediate engineering question: how do you test whether your bytecode computes the right answer—and measure how fast it runs—without attaching an untested program to a live network interface? If every experiment had to run on a real network card, one reversed return code (`XDP_DROP` instead of `XDP_PASS`) could sever your own remote SSH session.
 
-To solve this, Linux provides a built-in kernel test runner and timing tool inside `sys_bpf()` called **`BPF_PROG_TEST_RUN`** (also named `BPF_PROG_RUN` in newer headers, implemented in **`net/bpf/test_run.c`**).
+To solve that problem, Linux builds a dedicated kernel test harness and timing loop directly into `sys_bpf()`: **`BPF_PROG_TEST_RUN`** (also aliased as `BPF_PROG_RUN` in recent headers).
 
-With `BPF_PROG_TEST_RUN`, you do not need a second machine or live network traffic:
+With the test-run command, you do not need a second machine or live network traffic:
 
-1. You create a fake packet as a plain `uint8_t` array right inside your C program in User Space.
-2. You hand that byte array and `prog_fd` to `sys_bpf(BPF_PROG_TEST_RUN, ...)`.
-3. Inside Ring 0, the kernel wraps your bytes inside a real kernel packet buffer, runs your JIT-compiled eBPF code (once, or 100,000 times in a row!), measures the average **nanoseconds per run**, and copies both the return code **and any modified packet bytes** straight back to User Space!
+1. You construct a synthetic packet as a plain `uint8_t` array in user space.
+2. You pass that byte array and your program descriptor into the test-run command.
+3. Inside Ring 0, the kernel wraps those bytes in a real kernel packet buffer, executes your JIT-compiled program once or 100,000 times in a tight loop, measures the mean nanoseconds per run, and copies both the return verdict and any modified packet bytes back to user space.
 
-In this chapter, we will use `BPF_PROG_TEST_RUN` to write, unit-test, and benchmark our first real multi-instruction packet program—and learn the most famous Verifier pattern in networking along the way: **the `data_end` packet bounds check**.
+In this chapter, we use that harness to write, unit-test, and time our first multi-instruction packet program—meeting networking’s most important static verification rule along the way.
 
 ---
 
-## 7.1 Meeting a Real Event Context (`XDP` & `struct xdp_md`)
+## 7.1 Meeting a Real Packet Context
 
-In Chapters 1 and 6, our tiny two-line programs only put a constant into `R0` and exited. They completely ignored **`R1`**—the input context pointer that Linux hands every eBPF program when it starts (`0: R1=ctx() R10=fp0`).
+In Chapters 1 and 6, our two-instruction probes placed a constant into `R0` and exited. They ignored `R1`—the context pointer that Linux hands every eBPF program at entry (`0: R1=ctx() R10=fp0`).
 
-Let’s finally use `R1`! For this chapter, we will set `prog_type = BPF_PROG_TYPE_XDP`. **XDP** stands for *eXpress Data Path*—Linux’s fastest network hook, designed to run right inside a network-card driver the instant a packet arrives in RAM.
+Let’s put `R1` to work by loading a program of type `BPF_PROG_TYPE_XDP`. **XDP** (*eXpress Data Path*) is Linux’s earliest packet hook, running inside a network driver’s receive path as soon as a packet buffer lands in memory.
 
-When an XDP program finishes (`exit`), the number it leaves in **`R0`** tells the kernel what to do with the packet (defined by `enum xdp_action` in `<linux/bpf.h>`):
+When an XDP program reaches `exit`, the integer left in `R0` tells the driver what to do with the packet (`enum xdp_action` in `<linux/bpf.h>`):
 
-* **`XDP_DROP` (`1`)**: Throw the packet away immediately (great for blocking attack traffic at millions of packets per second).
+* **`XDP_DROP` (`1`)**: Discard the packet on the spot.
 * **`XDP_PASS` (`2`)**: Hand the packet up to Linux’s normal networking stack.
-* *(Other return codes include `XDP_ABORTED = 0` for errors, `XDP_TX = 3` to bounce the packet back out the same network card, and `XDP_REDIRECT = 4` to forward it elsewhere.)*
+* Other actions include `XDP_ABORTED` (`0`, drop and raise an error tracepoint), `XDP_TX` (`3`, transmit back out the arriving interface), and `XDP_REDIRECT` (`4`, forward to another interface or CPU queue).
 
-And what does **`R1`** point to when an XDP program starts? It points to **`struct xdp_md`** (*XDP metadata*) in `<linux/bpf.h>`, whose first two fields describe where the raw packet bytes sit in memory:
+What does `R1` point to when an XDP run begins? It points to `struct xdp_md` (*XDP metadata*), whose first two fields mark where the packet bytes sit in memory:
 
 ```c
 struct xdp_md {
-    __u32 data;      /* Byte offset +0: start address of packet bytes */
-    __u32 data_end;  /* Byte offset +4: end address (1 byte past packet) */
-    /* ... extra metadata fields follow ... */
+    __u32 data;      /* +0: start address of packet bytes       */
+    __u32 data_end;  /* +4: end address (1 byte past the frame) */
+    /* ... additional metadata fields follow ... */
 };
 ```
 
 ::: {.aside}
-**Why are `data` and `data_end` 32-bit `__u32` fields?**  
-Memory addresses on 64-bit Linux are 64 bits wide, yet `struct xdp_md` lists `data` and `data_end` as 32-bit integers (`__u32`)! That works because `struct xdp_md` is a *virtual* layout: when you load 32 bits from `*(u32 *)(r1 + 0)`, the Verifier recognizes offset `0` and **rewrites** your instruction into a real 64-bit pointer load (`xdp_buff->data`)!
+**Why are `data` and `data_end` 32-bit fields?**  
+Pointers on 64-bit Linux are 64 bits wide, yet `struct xdp_md` declares both fields as `__u32`. That works because `xdp_md` is a virtual ABI view: when bytecode executes a 32-bit load at `*(u32 *)(r1 + 0)`, the Verifier rewrites that slot into a native 64-bit pointer load from the kernel’s underlying `struct xdp_buff`.
 :::
 
-So our program’s very first two instructions load those two pointers out of `R1` into `R2` and `R3`:
+Our program’s opening two instructions load those boundaries out of `R1` into `R2` and `R3`:
 
-* `r2 = *(u32 *)(r1 + 0)` → **`R2` now holds the 64-bit start pointer (`data`)** of our packet.
-* `r3 = *(u32 *)(r1 + 4)` → **`R3` now holds the 64-bit end pointer (`data_end`)**, pointing one byte past the end of our packet.
+```text
+0:  r2 = *(u32 *)(r1 + 0)    ; R2 = 64-bit start pointer (data)
+1:  r3 = *(u32 *)(r1 + 4)    ; R3 = 64-bit end pointer (data_end)
+```
 
 ---
 
-## 7.2 The Golden Rule of Packets: Prove Length Before You Touch
+## 7.2 Proving Packet Length Before Reading Bytes
 
-Suppose every valid network packet starts with a **14-byte Ethernet header** (bytes `0..13`), followed by payload bytes starting at byte `14`. We want our program to read payload bytes `14` and `15`, add them together, write that sum back into byte `14` of the packet, and return `XDP_PASS`.
+Every Ethernet frame starts with a 14-byte Ethernet header (bytes `0..13`), followed by payload bytes beginning at offset `14`. Suppose we want our program to read payload bytes `14` and `15`, add them together, write their sum back into byte `14` of the packet, and pass the packet up the stack.
 
-Can we just read `*(u8 *)(r2 + 14)` and `*(u8 *)(r2 + 15)` right away?
+What happens if we immediately read `*(u8 *)(r2 + 14)` and `*(u8 *)(r2 + 15)`?
 
-**No!** Network cables and attackers can deliver tiny or broken packets of *any* length. If a packet is only 14 bytes long (bytes `0..13`, with zero payload bytes), reading byte `14` or `15` would read kernel memory past the end of the packet!
+The Verifier rejects the program at load time. Physical networks and hostile senders can deliver truncated frames of any length; if a 14-byte header arrives with zero payload bytes, reading offset `14` or `15` would read kernel memory past the end of the packet buffer.
 
-Therefore, the Linux Verifier enforces a strict rule on every packet pointer: **before reading or writing `[data + K]`, your bytecode must compare `data + (K + 1)` against `data_end` and jump away if the packet is too short.**
-
-Here is the standard three-instruction bounds-check pattern used in almost every XDP program on earth:
+Before reading or writing `[data + K]`, packet bytecode must compare `data + (K + 1)` against `data_end` and branch away if the frame is too short:
 
 ```text
-  2:  r4 = r2                      ; copy packet start `data` into scratch R4
-  3:  r4 += 16                     ; R4 now points to `data + 16`
-  4:  if r4 > r3 goto +7 [drop]    ; if (data + 16 > data_end) -> too short!
-  /* --- Fallthrough: Verifier now knows bytes [r2 + 0 .. r2 + 15] are safe! --- */
+2:  r4 = r2                      ; copy packet start into R4
+3:  r4 += 16                     ; candidate end = data + 16
+4:  if r4 > r3 goto +7 [drop]    ; if data + 16 > data_end, drop
 ```
 
-Notice why we copied `R2` into `R4` before adding `16`:
+Look at why we copied `R2` into `R4` before adding `16`:
 
-* We still want **`R2`** pointing at Byte `0` of the packet so we can read `*(u8 *)(r2 + 14)` and `*(u8 *)(r2 + 15)` cleanly on the very next lines!
-* Even though the `if` statement tested **`R4`** (`r4 > r3`), the Verifier remembers that `R4` came from `R2 + 16`. As soon as the program falls through instruction `4` (meaning `r2 + 16 <= data_end`), the Verifier automatically marks **`R2`** as having **16 verified safe bytes** (`r=16`, offsets `0` through `15`)!
+* Keeping `R2` anchored at byte `0` lets the very next instructions address `*(u8 *)(r2 + 14)` and `*(u8 *)(r2 + 15)` directly.
+* Even though the branch tested `R4` against `R3`, the Verifier tracks that `R4` equals `R2 + 16`. Along the fallthrough path where `r4 <= r3`, the Verifier automatically upgrades `R2`’s verified readable and writable range to `16` bytes (offsets `0` through `15`), as shown in Figure 7.1.
 
 ::: {.book-figure}
 ![](../assets/ch07-xdp-bounds-proof.svg)
 
-[Figure 7.1 — Packet bounds proof on an 18-byte packet: once `r4 <= r3` holds (`r2 + 16 <= data_end`), the Verifier unlocks safe reads and writes across the 16-byte slice `[0..15]`, while bytes `16..17` remain unverified until checked.]{.figure-caption}
+[Figure 7.1 — Packet bounds proof on an 18-byte frame: once `r4 <= r3` holds (`r2 + 16 <= data_end`), the Verifier unlocks safe reads and writes across the 16-byte prefix `[0..15]`, while bytes `16..17` remain off-limits unless checked.]{.figure-caption}
 :::
 
 ---
 
-## 7.3 Writing a 14-Instruction Packet Rewriter
+## 7.3 Writing a Fourteen-Instruction Packet Rewriter
 
-Using our shared instruction macros (`bpf_insn_macros.h`, included through `raw_bpf.h`), let’s assemble the complete 14-instruction XDP packet inspector and in-place rewriter inside `code/ch07/test_run_lab.c`:
+Using our shared instruction macros, let’s assemble the complete 14-instruction XDP packet inspector and in-place rewriter:
 
-```{.c snippet="code/ch07/test_run_lab.c" region="xdp-packet-prog" location="code/ch07/test_run_lab.c · main()" note="Load data/data_end, prove 16 safe bytes, edit byte 14 in place, and return XDP_PASS or XDP_DROP"}
+```{.c snippet="code/ch07/test_run_lab.c" region="xdp-packet-prog" location="code/ch07/test_run_lab.c · main()" note="Load data and data_end, prove 16 safe bytes, edit byte 14 in place, and return a verdict"}
 ```
 
-Trace how clean those 14 slots are:
+Walk down those fourteen slots in four short stages:
 
-* **Slots `0..1`**: Load `data` into `R2` and `data_end` into `R3`.
-* **Slots `2..4`**: Prove `data + 16 <= data_end`; if `r4 > r3`, jump `4 + 1 + 7 =` **slot `12`**, which sets `R0 = XDP_DROP (1)` and exits at slot `13`.
-* **Slots `5..8`**: Safely read byte `14` (`R5`) and byte `15` (`R0`), add them (`r5 += r0`), and save the 64-bit sum onto our stack at `*(u64 *)(r10 - 8)`.
-* **Slots `9..11`**: Write the new sum directly back into **`*(u8 *)(r2 + 14)`**—modifying the packet buffer inside Ring 0!—then set `R0 = XDP_PASS (2)` and jump over slot `12` to `exit`.
+* **Slots `0..1`** load `data` into `R2` and `data_end` into `R3`.
+* **Slots `2..4`** prove `data + 16 <= data_end`; whenever `r4 > r3`, control jumps to `4 + 1 + 7 =` slot `12`, setting `R0` to `XDP_DROP` (`1`) and exiting at slot `13`.
+* **Slots `5..8`** read byte `14` (`R5`) and byte `15` (`R0`), add them (`r5 += r0`), and spill the 64-bit sum onto our stack at `r10 - 8`.
+* **Slots `9..11`** store the low byte of that sum back into `*(u8 *)(r2 + 14)`—editing the packet inside Ring 0—then place `XDP_PASS` (`2`) in `R0` and jump to `exit`.
 
 ---
 
-## 7.4 How `BPF_PROG_TEST_RUN` Works Inside Ring 0
+## 7.4 Driving and Timing Bytecode Inside the Kernel
 
-Now let’s see how User Space drives this program and measures its speed. Figure 7.2 traces a single `BPF_PROG_TEST_RUN` call across the system-call border into `net/bpf/test_run.c`.
+Now let’s add `raw_bpf_prog_test_run()` to our shared syscall header so any chapter can execute and benchmark a loaded program in one call:
+
+```{.c snippet="code/include/raw_bpf.h" region="raw-bpf-test-run" location="code/include/raw_bpf.h · raw_bpf_prog_test_run()" note="Pack input/output buffers and repeat count into union bpf_attr.test"}
+```
+
+::: {.aside}
+**The 14-byte minimum Ethernet frame**  
+For XDP programs, the kernel’s test runner requires `data_size_in >= 14` (`ETH_HLEN`, one Ethernet header). Passing a 4-byte or 10-byte test buffer returns `-1` with `errno = EINVAL` before your bytecode executes a single instruction.
+:::
+
+Why does `union bpf_attr.test` include a `repeat` count and an in-kernel `duration` measurement? Why not simply call `sys_bpf()` 100,000 times from a `for` loop in user space and time it with `clock_gettime()`?
+
+Crossing the hardware privilege boundary from user space into Ring 0 and back costs several hundred nanoseconds per system call, whereas a 14-instruction JIT-compiled eBPF program finishes in roughly 5 to 20 nanoseconds. A user-space loop would measure 97% system-call entry/exit overhead and 3% eBPF execution.
+
+Figure 7.2 shows how passing `repeat = 100000` avoids that distortion by crossing into Ring 0 once.
 
 ::: {.book-figure}
 ![](../assets/ch07-prog-test-run.svg)
 
-[Figure 7.2 — Inside `BPF_PROG_TEST_RUN` (`repeat = 100,000` on Linux 6.18): User Space crosses into Ring 0 once; `net/bpf/test_run.c` reuses one `struct xdp_buff` across all `repeat` iterations (accumulating `pkt[14]` mod 256 to `0x30`) and reports the integer-averaged nanoseconds per run.]{.figure-caption}
+[Figure 7.2 — Inside a 100,000-iteration test run on Linux 6.18: user space crosses into Ring 0 once; the kernel reuses a single `struct xdp_buff` across all iterations (accumulating `pkt[14]` modulo 256 to `0x30`) and reports the integer-averaged nanoseconds per run.]{.figure-caption}
 :::
 
-Let’s add a clean `raw_bpf_prog_test_run()` helper to `code/include/raw_bpf.h` so both this chapter and future chapters can run and time loaded programs in one call:
+Inside that single system call:
 
-```{.c snippet="code/include/raw_bpf.h" region="raw-bpf-test-run" location="code/include/raw_bpf.h · raw_bpf_prog_test_run()" note="Pack data_in, data_out, and repeat into union bpf_attr.test and invoke BPF_PROG_TEST_RUN"}
+1. The kernel allocates an in-kernel packet buffer (`struct xdp_buff`) and copies `data_in` into it *once* before starting the loop.
+2. It records a high-resolution kernel timestamp, runs our native JIT function `100,000` times back to back inside a non-migrating RCU window, and divides elapsed nanoseconds by `repeat` (an integer average that includes the lightweight test-loop wrapper).
+3. Finally, it copies the *resulting* packet buffer out to `data_out`. Because all `100,000` iterations mutate that single buffer in place, `pkt[14]` adds `0x25` on every pass: one run (`repeat = 1`) turns `0x10` into `0x10 + 0x25 = 0x35`, whereas `100,000` runs produce `(0x10 + 100000 * 0x25) mod 256 = 0x30`.
+
+### Predict First Across Four Boundary Lengths
+
+Before peeking at the live output, predict the return verdict and final `out[14]` byte for four single-run (`repeat = 1`) inputs initialized with `pkt[14] = 0x10` and `pkt[15] = 0x25` wherever those offsets exist:
+
+* **`14` bytes** (Ethernet header `0..13` only)
+* **`15` bytes** (`0..14`, one byte short of our 16-byte proof)
+* **`16` bytes** (`0..15`, exact 16-byte boundary)
+* **`18` bytes** (`0..17`, two extra trailing bytes)
+
+Our companion program asserts every verdict, length, and output byte across all four boundary cases before running the 100,000-iteration timing loop:
+
+```{.c snippet="code/ch07/test_run_lab.c" region="unit-tests-and-bench" location="code/ch07/test_run_lab.c · main()" note="Check 14B/15B/16B/18B boundary verdicts and byte edits, then benchmark 100,000 in-place runs"}
 ```
 
-::: {.aside}
-**The 14-byte minimum packet rule!**  
-Inside `net/bpf/test_run.c`, `bpf_prog_test_run_xdp()` checks `if (data_size_in < ETH_HLEN) return -EINVAL;`, where `ETH_HLEN` is **14 bytes** (one Ethernet header). If you pass a 4-byte or 10-byte test array, `sys_bpf()` rejects the call with `EINVAL` before your eBPF program even starts!
-:::
-
-Pay special attention to **`attr.test.repeat`** and **`attr.test.duration`**.
-
-Why couldn’t we just call `sys_bpf()` 100,000 times inside a `for` loop in our User Space C program and time it with `clock_gettime()`?
-
-Because crossing the hardware border from User Space (Ring 3) into Kernel Space (Ring 0) and back takes **several hundred nanoseconds** per system call—whereas a 14-instruction JIT-compiled eBPF program finishes in **about 5 to 20 nanoseconds**! A user-space loop would measure 97% system-call overhead and only 3% eBPF execution!
-
-By passing `repeat = 100000` to `BPF_PROG_TEST_RUN`, we cross the system-call border **only once** (Figure 7.2):
-
-1. Inside `net/bpf/test_run.c`, the kernel allocates a `struct xdp_buff` and copies `data_in` into it **once before the loop begins**.
-2. `bpf_test_timer_enter()` enters `rcu_read_lock_dont_migrate()` and records `ktime_get_ns()`, while the XDP runner disables software interrupts (`local_bh_disable()`) and invokes our JIT-compiled function `100,000` times (yielding the CPU briefly via `cond_resched()` only if the scheduler requests preemption between batches).
-3. Finally, `bpf_test_timer_continue()` computes **`duration = total_ns / repeat`** using integer division (which includes the lightweight `test_run.c` loop wrapper), and copies the **final** packet buffer back out into `data_out`! Because all `100,000` runs reuse that single `xdp_buff` in place, `pkt[14]` adds `0x25` on every iteration: a single run (`repeat = 1`) produces `0x10 + 0x25 = 0x35`, whereas `100,000` runs produce `(0x10 + 100000 * 0x25) mod 256 = 0x30`!
-
-### Predict first, then verify across four boundary lengths
-
-Before looking at the output of `code/ch07/test_run_lab.c`, pause and predict the **verdict (`XDP_DROP` or `XDP_PASS`)** and **final `out[14]` byte** for four single-run (`repeat = 1`) inputs initialized with `pkt[14] = 0x10` and `pkt[15] = 0x25` wherever those offsets exist:
-
-* **`14` bytes** (Ethernet header `0..13` only);
-* **`15` bytes** (`0..14`, one byte short of our `r2 + 16 <= data_end` check!);
-* **`16` bytes** (`0..15`, exact boundary!); and
-* **`18` bytes** (`0..17`, two extra trailing bytes).
-
-`code/ch07/test_run_lab.c` runs all four single-shot boundary cases—asserting the return code, output length, and `out[14]` byte on every case (exiting non-zero on any mismatch)—followed by our `100,000`-run benchmark:
-
-```{.c snippet="code/ch07/test_run_lab.c" region="unit-tests-and-bench" location="code/ch07/test_run_lab.c · main()" note="Verify 14B/15B/16B/18B boundary verdicts and byte edits, then run 100,000 in-place iterations"}
-```
-
-Run `make -C code/ch07 run` without `sudo` first to inspect the clean 14-instruction listing:
+Run `make -C code/ch07 run` without root privileges first to check the disassembled 14-slot listing:
 
 ```text
 === Crafting eBPF Ch07: Running & Benchmarking in Ring 0 ===
@@ -175,38 +172,40 @@ Run `make -C code/ch07 run` without `sudo` first to inspect the clean 14-instruc
   13: (95) exit
 ```
 
-Then run `sudo ./code/ch07/test_run_lab` (loading an `XDP` program requires `CAP_BPF` and `CAP_NET_ADMIN`) to check your predictions inside Ring 0:
+Now run `sudo ./code/ch07/test_run_lab` (loading an XDP program requires `CAP_BPF` and `CAP_NET_ADMIN`) to check your four predictions:
 
 ```text
-[2] Single-Run Boundary Matrix (`repeat = 1`, checking verdict, length & bytes):
-    14B input -> XDP_DROP (1) | out_len=14 | (no payload)  [PASS]
-    15B input -> XDP_DROP (1) | out_len=15 | out[14]=0x10  [PASS]
-    16B input -> XDP_PASS (2) | out_len=16 | out[14]=0x35  [PASS]
-    18B input -> XDP_PASS (2) | out_len=18 | out[14]=0x35  [PASS]
+[2] Single-Run Boundary Matrix (repeat = 1):
+    14B -> XDP_DROP (1) | len=14 | (no payload) [PASS]
+    15B -> XDP_DROP (1) | len=15 | out[14]=0x10 [PASS]
+    16B -> XDP_PASS (2) | len=16 | out[14]=0x35 [PASS]
+    18B -> XDP_PASS (2) | len=18 | out[14]=0x35 [PASS]
 
-[3] Ring 0 Micro-Benchmark (100000 runs reusing one kernel xdp_buff):
-    PASS — mean loop duration = 5 ns/run | cumulative out[14] = 0x30 ((0x10 + 100000 * 0x25) mod 256)
+[3] Ring 0 Micro-Benchmark (100000 runs on one xdp_buff):
+    PASS — mean = 5 ns/run | cumulative out[14] = 0x30
 ```
 
-*(On Linux 6.18 x86-64, `duration` typically lands between `4 ns` and `25 ns` depending on CPU clock frequency.)* Look closely at the **`15B` vs. `16B`** boundary pair: `15` bytes already contains `pkt[14] = 0x10`, yet because slot `3` demanded `16` bytes (`r4 += 16`), the `15B` packet jumped straight to `XDP_DROP` leaving `out[14]` untouched at `0x10`, whereas `16B` fell through and rewrote `out[14]` to `0x35`! Note also that `5 ns/run` measures the `BPF_PROG_TEST_RUN` loop (bytecode + test-runner wrapper on one cached buffer); you cannot divide `1 second / 5 ns` to claim `200 million packets/sec` of real network-card throughput, for reasons our Design Note unpacks next.
+Look closely at the `15B` and `16B` pair. A 15-byte buffer already contains `pkt[14] = 0x10`, yet because slot `3` required 16 bytes (`r4 += 16`), the 15-byte frame jumped straight to drop leaving `out[14]` untouched at `0x10`, while the 16-byte frame fell through and rewrote `out[14]` to `0x35`. Keep in mind, too, what `5 ns/run` represents: it times our cached in-kernel test loop (typically `4–25 ns` on x86-64 depending on clock speed), so you cannot divide one second by `5 ns` to claim `200 million packets/sec` of physical network-card throughput, as the Design Note explores below.
 
 ::: {.kernel-mirror}
 [Kernel Mirror · `net/bpf/test_run.c` & `kernel/bpf/verifier.c`]{.kernel-mirror-title}
 
-Two kernel functions worked together to make our 14-instruction test work:
+Two kernel paths cooperated to verify and run our 14-instruction packet editor:
 
-* **`try_match_pkt_pointers()`** (`kernel/bpf/verifier.c`): When the Verifier reaches instruction `4` (`BPF_JGT` comparing `R4` [`PTR_TO_PACKET` with `off = 16`] against `R3` [`PTR_TO_PACKET_END`]), it calls `find_good_pkt_pointers()` on the fallthrough branch, upgrading `R2`’s verified accessible range to `16` bytes so instructions `5`, `6`, and `9` pass memory-safety verification!
-* **`bpf_prog_test_run_xdp()`** (`net/bpf/test_run.c`): Validates `data_size_in >= ETH_HLEN`, prepares an in-kernel `struct xdp_buff`, runs the timed `do { *retval = bpf_prog_run_xdp(prog, ctx); } while (...)` loop with `local_bh_disable()`, and copies the modified packet buffer back to `data_out` inside `bpf_test_finish()`.
+* **`try_match_pkt_pointers()` → `find_good_pkt_pointers()`** (`kernel/bpf/verifier.c`): Recognizes slot `4`’s comparison between `R4` (`PTR_TO_PACKET` with `off = 16`) and `R3` (`PTR_TO_PACKET_END`), extending `R2`’s verified accessible range to `16` bytes along the fallthrough edge so slots `5`, `6`, and `9` pass memory verification.
+* **`bpf_prog_test_run_xdp()`** (`net/bpf/test_run.c`): Enforces `data_size_in >= ETH_HLEN`, prepares a single `struct xdp_buff`, wraps timed batches in `bpf_test_timer_enter()` (`rcu_read_lock_dont_migrate()` + `ktime_get_ns()`), `local_bh_disable()`, and `cond_resched()`, computes integer `duration = time_spent / repeat` in `bpf_test_timer_continue()`, and copies the final packet bytes to `data_out` in `bpf_test_finish()`.
 :::
+
+Our 14-instruction program loaded on the first try because we wrote `if r4 > r3` before touching the packet. What happens when we make mistakes—reading an unwritten register, forgetting a bounds check, reaching past `-512` on the stack, or writing a backward loop? In Chapter 8, we turn up the Verifier’s diagnostic log and hold six short conversations with Ring 0 to read its state transcripts fluently.
 
 ---
 
 ::: {.challenges-box}
 ## Challenges
 
-1. **Shrink the bounds proof by 1 byte (`16 -> 15`)**: In `code/ch07/test_run_lab.c`, change instruction `3` from `BPF_ALU64_IMM(BPF_ADD, BPF_REG_4, 16)` to **`15`** (proving only bytes `0..14` instead of `0..15`), recompile, and run `sudo ./code/ch07/test_run_lab`. Confirm that instruction `5` (`pkt[14]`) still passes verification, while instruction `6` (`pkt[15]`) is rejected with **`invalid access to packet, off=15 size=1`** (and confirm `test_run_lab` exits with status `1`)! *(Bonus contrast: what happens if instead you replace instruction `4`’s conditional jump with `BPF_MOV64_REG(BPF_REG_4, BPF_REG_4)`? Notice `check_cfg()` stops even earlier with `unreachable insn 12` because nothing jumps to the `XDP_DROP` block anymore!)*
-2. **Trigger the `ETH_HLEN` guard**: Pass a 10-byte buffer (`uint8_t tiny_pkt[10] = {0};`, smaller than the 14-byte Ethernet header minimum) to `raw_bpf_prog_test_run()`. Confirm that `net/bpf/test_run.c` returns `-1` with **`errno = EINVAL`** before our eBPF bytecode executes a single instruction.
-3. **Test `repeat = 2` cumulative editing**: Change `repeats` in `[3]` from `100000` to **`2`** (updating or printing `bench_out[14]`). Predict `(0x10 + 2 * 0x25) mod 256` in hex (`0x5a`) before running under `sudo`, then verify that `bench_out[14]` equals `0x5a`!
+1. **Shrink the bounds proof by one byte (`16 -> 15`)**: In `code/ch07/test_run_lab.c`, change slot `3`’s immediate from `16` to `15` (proving only offsets `0..14`), recompile, and run under `sudo`. Confirm that slot `5` (`pkt[14]`) still passes verification while slot `6` (`pkt[15]`) is rejected with `invalid access to packet, off=15 size=1`, causing `test_run_lab` to exit non-zero. *(Bonus contrast: what if you instead replace slot `4`’s conditional branch with `BPF_MOV64_REG(BPF_REG_4, BPF_REG_4)`? Notice `check_cfg()` stops even earlier with `unreachable insn 12` because nothing reaches the drop block anymore.)*
+2. **Trigger the Ethernet minimum-length guard**: Pass a 10-byte array (`uint8_t tiny_pkt[10] = {0};`) to `raw_bpf_prog_test_run()`. Confirm that the call returns `-1` with `errno = EINVAL` before your eBPF bytecode executes a single instruction.
+3. **Predict two cumulative passes (`repeat = 2`)**: Change `repeats` in `[3]` from `100000` to `2`. Compute `(0x10 + 2 * 0x25) mod 256` in hexadecimal by hand (`0x5a`), then run under `sudo` to verify `bench_out[14] == 0x5a`.
 :::
 
 ::: {.design-note}
@@ -214,35 +213,32 @@ Two kernel functions worked together to make our 14-instruction test work:
 
 ## How Do You Benchmark Code That Runs in Single-Digit Nanoseconds?
 
-eBPF compiler and superoptimizer studies at SIGCOMM, OSDI, SOSP, and ASPLOS—such as **K2** (SIGCOMM ’21) and **Merlin** (ASPLOS ’24)—typically combine **two very different kinds of performance experiments**: isolated in-kernel micro-benchmarks (`BPF_PROG_TEST_RUN`) to measure pure instruction-level changes, and **two-machine physical network testbeds** (driving real NICs with traffic generators like TRex or MoonGen) to measure end-to-end packet throughput and latency.
+eBPF compiler and superoptimizer studies at SIGCOMM, OSDI, SOSP, and ASPLOS—such as *K2* (SIGCOMM ’21) and *Merlin* (ASPLOS ’24)—routinely report two different kinds of performance experiments: isolated in-kernel micro-benchmarks using `BPF_PROG_TEST_RUN` to measure pure instruction-level savings, and two-machine physical network testbeds (driving real NICs with traffic generators like TRex or MoonGen) to measure end-to-end throughput and tail latency.
 
-Understanding *why* systems papers need both experiments—and why `BPF_PROG_TEST_RUN`’s `duration` cannot stand in for a real network-card benchmark—is essential whenever you read or design an eBPF evaluation.
+Understanding why systems papers need both—and why an in-kernel test-run duration cannot stand in for a real network-card benchmark—is essential whenever you design or review an eBPF evaluation.
 
-### The “warm-cache” effect inside `BPF_PROG_TEST_RUN`
+### The Warm-Cache Effect in Kernel Micro-Benchmarks
 
-Think about what happens inside your CPU during the Ring 0 timing loop in Figure 7.2 (`repeat = 100,000`):
+Think about what happens inside a CPU core during Figure 7.2’s 100,000-iteration loop:
 
-1. **Warm data cache**: Modern CPUs keep a small, fast **L1 data cache** (~32–48 KB, ~1 ns latency) next to each core. After iteration 1 touches our 18-byte `xdp_buff`, subsequent iterations overwhelmingly hit warm CPU cache rather than waiting on main RAM.
-2. **Warm instruction cache**: Our 14-instruction JIT image (~80–100 bytes of x86-64 code) fits easily in the core’s **L1 instruction cache** without competing against large application binaries.
-3. **Trained branch predictor**: Because every iteration tests the exact same 18-byte length (`18 >= 16`), the CPU’s branch predictor quickly learns the fallthrough direction of `if (r4 > r3)` rather than suffering frequent mispredictions.
+1. **Warm L1 data cache**: Modern cores keep a small L1 data cache (~32–48 KB, ~1 ns access) right next to the execution units. After iteration 1 touches our 18-byte `xdp_buff`, the remaining 99,999 iterations hit warm L1 cache rather than waiting on main DRAM.
+2. **Warm L1 instruction cache**: Our 14-instruction JIT image (~80–100 bytes of native x86-64 code) stays resident in L1 instruction cache without competing against driver or application code.
+3. **Trained branch predictor**: Because every iteration tests the exact same 18-byte frame (`18 >= 16`), hardware branch prediction learns the fallthrough direction of `if r4 > r3` immediately.
 
-Now compare that sunny laboratory against a real 100 Gbps cloud server handling millions of live packets per second:
+Contrast that quiet laboratory with a 100 Gbps server handling millions of live packets per second:
 
-* Every newly arrived network packet was just written into RAM by the network card, so reading `pkt[14]` often misses L1 cache and waits **15 to 60 nanoseconds** for L3 cache or main memory!
-* Between packets, the CPU also runs driver code, TCP/IP stack functions, and user applications—constantly pushing eBPF instructions and Map entries out of L1 cache (*cache pollution*), while varied packet sizes cause real branch mispredictions.
+* Each arriving frame was just DMA-transferred by the NIC, so reading `pkt[14]` frequently misses L1 and waits 15 to 60 nanoseconds on L3 cache or DRAM.
+* Between packets, the same core executes driver rings, TCP/IP stack routines, and user workloads—evicting eBPF instructions and Map entries from L1 cache while mixed packet lengths trigger real branch mispredictions.
 
 ::: {.inline-aside}
-**Aside · Real packet injection via `BPF_F_TEST_XDP_LIVE_FRAMES`**: Kernel networking developers noticed this exact gap! In Linux 5.18+, `net/bpf/test_run.c` added a special flag named `BPF_F_TEST_XDP_LIVE_FRAMES` that recycles real page-pool packet frames through a network driver’s actual XDP transmit/redirect path at tens of millions of packets per second—bridging the gap between synthetic unit tests and real hardware drivers.
+**Aside · Live frame recycling (`BPF_F_TEST_XDP_LIVE_FRAMES`)**  
+In Linux 5.18+, `net/bpf/test_run.c` added `BPF_F_TEST_XDP_LIVE_FRAMES`, which recycles real page-pool frames through a network driver’s actual XDP transmit and redirect paths at tens of millions of packets per second—bridging synthetic unit tests and physical NIC drivers.
 :::
 
-### Two rules of thumb for eBPF research evaluation
+### Two rules of thumb for eBPF performance evaluation
 
-When evaluating an eBPF optimization—whether for your own experiments or when reviewing a research paper:
+When measuring an eBPF optimization—whether for your own tools or a research paper:
 
-1. **Use `BPF_PROG_TEST_RUN` for clean CPU-cycle isolation**: When you want to test whether replacing 8 ALU instructions with 5 ALU instructions saves CPU execution cycles (with memory latency held constant), `BPF_PROG_TEST_RUN` with high `repeat` is the sharpest microscope available—just pin your test process to a quiet CPU core (`taskset -c 2`) so CPU frequency scaling doesn’t add noise.
-2. **Always pair micro-benchmarks with cold-cache or end-to-end workloads**: Saving 3 nanoseconds of ALU math looks like a **30% speedup** on a 10 ns warm-cache `BPF_PROG_TEST_RUN` loop—yet on a real workload dominated by a 50 ns Hash Map cache miss, that same optimization might improve total throughput by only **5%** (or, conversely, shrinking code size might prevent instruction-cache misses and improve real multi-program throughput by *more* than the micro-benchmark predicted!).
-
----
-
-In this chapter, our 14-instruction program passed the Verifier cleanly because we carefully wrote `if (r4 > r3)` before touching the packet. What happens when we *make mistakes*—reading an uninitialized register, forgetting a bounds check, reaching past `-512` on the stack, or writing a backward loop? In **Chapter 8 (*First Conversations with the Verifier*)**, we will deliberately break every rule one by one at `log_level = 2` and learn to read the Verifier’s diagnostic transcripts like a native speaker.
+1. **Use high-repeat test runs to isolate CPU execution cycles**: When testing whether replacing eight arithmetic instructions with five saves core cycles at fixed memory latency, `BPF_PROG_TEST_RUN` pinned to a quiet core (`taskset -c 2`) is a sharp microscope.
+2. **Always pair micro-benchmarks with realistic memory traffic**: Shaving 3 nanoseconds off ALU code looks like a 30% speedup inside a 10 ns warm-cache loop, yet on a live workload dominated by a 50 ns Hash Map cache miss, that same optimization may shift end-to-end throughput by only 5% (or, conversely, smaller JIT code may reduce instruction-cache evictions and help a multi-program pipeline *more* than the isolated loop predicted).
 :::
